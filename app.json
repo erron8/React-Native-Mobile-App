@@ -22,7 +22,9 @@
       "expo-router",
       "expo-status-bar",
       "expo-font",
-      "@react-native-vector-icons/lucide"
+      "@react-native-vector-icons/lucide",
+      "expo-secure-store",
+      "expo-image"
     ]
   }
 }
