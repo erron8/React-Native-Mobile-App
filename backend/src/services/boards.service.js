@@ -317,6 +317,7 @@ export const createBoardsService = ({ pool, config, clock, pinsService }) => {
          pi.width AS image_width,
          pi.height AS image_height,
          pi.position AS image_position,
+         pi.tiny_data_uri AS image_tiny_data_uri,
          (SELECT COUNT(*) FROM likes l WHERE l.pin_id = p.id) AS like_count,
          bp.saved_at
        FROM board_pins bp

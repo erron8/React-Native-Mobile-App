@@ -408,7 +408,7 @@ export const createCreatorService = ({ pool, config, clock }) => {
         title: row.title,
         thumbnailUrl:
           !archived && row.image_id
-            ? buildPinMediaUrls(config.publicBaseUrl, row.image_id).thumbnailUrl
+            ? buildPinMediaUrls(config.publicBaseUrl, row.image_id).smallUrl
             : null,
         archived,
         rewardEligible: Boolean(row.reward_eligible),

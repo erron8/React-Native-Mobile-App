@@ -12,6 +12,14 @@ export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const MAX_DECODED_PIXELS = 40_000_000;
 const ALLOWED_FORMATS = new Set(['jpeg', 'png', 'webp']);
 
+export const IMAGE_VARIANT_SPECS = {
+  tiny: { maxEdge: 32, quality: 60 },
+  small: { maxEdge: 200, quality: 78 },
+  thumb: { maxEdge: 560, quality: 80 },
+  medium: { maxEdge: 1080, quality: 82 },
+  display: { maxEdge: 2048, quality: 84 },
+};
+
 export const ensureUploadDirs = async (uploadDir) => {
   await fs.mkdir(path.join(uploadDir, 'tmp'), { recursive: true });
   await fs.mkdir(path.join(uploadDir, 'pins'), { recursive: true });
@@ -99,6 +107,21 @@ export const validateAndDecodeImage = async (buffer) => {
   return metadata;
 };
 
+const encodeWebpVariant = async (buffer, { maxEdge, quality }, outputPath) => {
+  const info = await sharp(buffer, { limitInputPixels: MAX_DECODED_PIXELS })
+    .rotate()
+    .resize({
+      width: maxEdge,
+      height: maxEdge,
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
+    .webp({ quality, effort: 4 })
+    .toFile(outputPath);
+
+  return info;
+};
+
 export const processAndStorePinImage = async ({
   buffer,
   uploadDir,
@@ -107,51 +130,60 @@ export const processAndStorePinImage = async ({
   await validateAndDecodeImage(buffer);
   await ensureUploadDirs(uploadDir);
 
-  const tmpDisplay = path.join(uploadDir, 'tmp', `${mediaId}-display.jpg`);
-  const tmpThumb = path.join(uploadDir, 'tmp', `${mediaId}-thumb.jpg`);
-  const displayKey = `pins/${mediaId}-display.jpg`;
-  const thumbKey = `pins/${mediaId}-thumb.jpg`;
-  const finalDisplay = path.join(uploadDir, displayKey);
-  const finalThumb = path.join(uploadDir, thumbKey);
+  const variantNames = ['tiny', 'small', 'thumb', 'medium', 'display'];
+  const tmpPaths = {};
+  const keys = {};
+  const finalPaths = {};
+
+  for (const name of variantNames) {
+    tmpPaths[name] = path.join(uploadDir, 'tmp', `${mediaId}-${name}.webp`);
+    keys[name] = `pins/${mediaId}-${name}.webp`;
+    finalPaths[name] = path.join(uploadDir, keys[name]);
+  }
 
   try {
-    const displayInfo = await sharp(buffer, { limitInputPixels: MAX_DECODED_PIXELS })
-      .rotate()
-      .resize({
-        width: 2048,
-        height: 2048,
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .jpeg({ quality: 86, mozjpeg: true })
-      .toFile(tmpDisplay);
+    const [tinyBuf, , , , displayInfo] = await Promise.all([
+      sharp(buffer, { limitInputPixels: MAX_DECODED_PIXELS })
+        .rotate()
+        .resize({
+          width: IMAGE_VARIANT_SPECS.tiny.maxEdge,
+          height: IMAGE_VARIANT_SPECS.tiny.maxEdge,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .webp({ quality: IMAGE_VARIANT_SPECS.tiny.quality, effort: 4 })
+        .toBuffer(),
+      encodeWebpVariant(buffer, IMAGE_VARIANT_SPECS.small, tmpPaths.small),
+      encodeWebpVariant(buffer, IMAGE_VARIANT_SPECS.thumb, tmpPaths.thumb),
+      encodeWebpVariant(buffer, IMAGE_VARIANT_SPECS.medium, tmpPaths.medium),
+      encodeWebpVariant(buffer, IMAGE_VARIANT_SPECS.display, tmpPaths.display),
+    ]);
 
-    await sharp(buffer, { limitInputPixels: MAX_DECODED_PIXELS })
-      .rotate()
-      .resize({
-        width: 640,
-        height: 640,
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .jpeg({ quality: 82, mozjpeg: true })
-      .toFile(tmpThumb);
+    await fs.writeFile(tmpPaths.tiny, tinyBuf);
+    const tinyDataUri = `data:image/webp;base64,${tinyBuf.toString('base64')}`;
 
-    await fs.rename(tmpDisplay, finalDisplay);
-    await fs.rename(tmpThumb, finalThumb);
+    await Promise.all(
+      variantNames.map((name) => fs.rename(tmpPaths[name], finalPaths[name]))
+    );
 
     return {
       id: mediaId,
-      displayKey,
-      thumbKey,
+      tinyKey: keys.tiny,
+      smallKey: keys.small,
+      thumbKey: keys.thumb,
+      mediumKey: keys.medium,
+      displayKey: keys.display,
+      tinyDataUri,
       width: displayInfo.width,
       height: displayInfo.height,
     };
   } catch (error) {
-    await fs.rm(tmpDisplay, { force: true }).catch(() => {});
-    await fs.rm(tmpThumb, { force: true }).catch(() => {});
-    await fs.rm(finalDisplay, { force: true }).catch(() => {});
-    await fs.rm(finalThumb, { force: true }).catch(() => {});
+    await Promise.all(
+      variantNames.flatMap((name) => [
+        fs.rm(tmpPaths[name], { force: true }).catch(() => {}),
+        fs.rm(finalPaths[name], { force: true }).catch(() => {}),
+      ])
+    );
     throw error;
   }
 };
@@ -166,39 +198,54 @@ export const processAndStoreProfileImage = async ({
   await ensureUploadDirs(uploadDir);
 
   const folder = kind === 'cover' ? 'covers' : 'avatars';
-  const maxEdge = kind === 'cover' ? 1600 : 640;
-  const tmpPath = path.join(uploadDir, 'tmp', `${mediaId}.jpg`);
-  const key = `${folder}/${mediaId}.jpg`;
-  const finalPath = path.join(uploadDir, key);
+  const fullEdge = kind === 'cover' ? 1600 : 512;
+  const secondaryEdge = kind === 'cover' ? 1080 : 200;
+  const secondarySuffix = kind === 'cover' ? '-medium' : '-small';
+
+  const tmpMain = path.join(uploadDir, 'tmp', `${mediaId}.webp`);
+  const tmpSecondary = path.join(uploadDir, 'tmp', `${mediaId}${secondarySuffix}.webp`);
+  const key = `${folder}/${mediaId}.webp`;
+  const secondaryKey = `${folder}/${mediaId}${secondarySuffix}.webp`;
+  const finalMain = path.join(uploadDir, key);
+  const finalSecondary = path.join(uploadDir, secondaryKey);
 
   try {
-    await sharp(buffer, { limitInputPixels: MAX_DECODED_PIXELS })
-      .rotate()
-      .resize({
-        width: maxEdge,
-        height: maxEdge,
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .jpeg({ quality: 85, mozjpeg: true })
-      .toFile(tmpPath);
+    await Promise.all([
+      encodeWebpVariant(buffer, { maxEdge: fullEdge, quality: 82 }, tmpMain),
+      encodeWebpVariant(
+        buffer,
+        { maxEdge: secondaryEdge, quality: 80 },
+        tmpSecondary
+      ),
+    ]);
 
-    await fs.rename(tmpPath, finalPath);
-    return { mediaId, key };
+    await Promise.all([
+      fs.rename(tmpMain, finalMain),
+      fs.rename(tmpSecondary, finalSecondary),
+    ]);
+
+    return { mediaId, key, secondaryKey };
   } catch (error) {
-    await fs.rm(tmpPath, { force: true }).catch(() => {});
-    await fs.rm(finalPath, { force: true }).catch(() => {});
+    await Promise.all([
+      fs.rm(tmpMain, { force: true }).catch(() => {}),
+      fs.rm(tmpSecondary, { force: true }).catch(() => {}),
+      fs.rm(finalMain, { force: true }).catch(() => {}),
+      fs.rm(finalSecondary, { force: true }).catch(() => {}),
+    ]);
     throw error;
   }
 };
 
 export const buildPinMediaUrls = (publicBaseUrl, mediaId) => ({
-  url: `${publicBaseUrl}/media/${mediaId}/display`,
+  tinyUrl: `${publicBaseUrl}/media/${mediaId}/tiny`,
+  smallUrl: `${publicBaseUrl}/media/${mediaId}/small`,
   thumbnailUrl: `${publicBaseUrl}/media/${mediaId}/thumb`,
+  mediumUrl: `${publicBaseUrl}/media/${mediaId}/medium`,
+  url: `${publicBaseUrl}/media/${mediaId}/display`,
 });
 
-export const buildUserMediaUrl = (publicBaseUrl, storageKey) => {
+export const buildUserMediaUrl = (publicBaseUrl, storageKey, variant = 'display') => {
   if (!storageKey) return null;
   const baseName = path.basename(storageKey, path.extname(storageKey));
-  return `${publicBaseUrl}/media/${baseName}/display`;
+  return `${publicBaseUrl}/media/${baseName}/${variant}`;
 };

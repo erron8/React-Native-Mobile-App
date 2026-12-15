@@ -133,6 +133,7 @@ const BASE_PIN_SELECT = `
     pi.width AS image_width,
     pi.height AS image_height,
     pi.position AS image_position,
+    pi.tiny_data_uri AS image_tiny_data_uri,
     (SELECT COUNT(*) FROM likes l WHERE l.pin_id = p.id) AS like_count
   FROM pins p
   INNER JOIN users u ON u.id = p.creator_id
@@ -294,6 +295,7 @@ export const createPinsService = ({ pool, config, clock }) => {
           pi.width AS image_width,
           pi.height AS image_height,
           pi.position AS image_position,
+          pi.tiny_data_uri AS image_tiny_data_uri,
           (SELECT COUNT(*) FROM likes l WHERE l.pin_id = p.id) AS like_count,
           ${scoreExpr} AS feed_score
         FROM pins p
@@ -603,6 +605,7 @@ export const createPinsService = ({ pool, config, clock }) => {
           pi.width AS image_width,
           pi.height AS image_height,
           pi.position AS image_position,
+          pi.tiny_data_uri AS image_tiny_data_uri,
           (SELECT COUNT(*) FROM likes l WHERE l.pin_id = p.id) AS like_count,
           ${rankExpr} AS rank_score
         FROM pins p
@@ -736,15 +739,22 @@ export const createPinsService = ({ pool, config, clock }) => {
         );
 
         await conn.query(
-          `INSERT INTO pin_images (id, pin_id, display_key, thumb_key, width, height, position, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+          `INSERT INTO pin_images (
+             id, pin_id, display_key, thumb_key, tiny_key, small_key, medium_key,
+             width, height, tiny_data_uri, position, created_at
+           )
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
           [
             storedImage.id,
             pinId,
             storedImage.displayKey,
             storedImage.thumbKey,
+            storedImage.tinyKey,
+            storedImage.smallKey,
+            storedImage.mediumKey,
             storedImage.width,
             storedImage.height,
+            storedImage.tinyDataUri,
             nowMysql,
           ]
         );
@@ -769,8 +779,11 @@ export const createPinsService = ({ pool, config, clock }) => {
       });
     } catch (error) {
       await deleteMediaKeys(config.uploadDir, [
-        storedImage.displayKey,
+        storedImage.tinyKey,
+        storedImage.smallKey,
         storedImage.thumbKey,
+        storedImage.mediumKey,
+        storedImage.displayKey,
       ]);
 
       if (error?.code === 'ER_DUP_ENTRY') {
@@ -913,7 +926,7 @@ export const createPinsService = ({ pool, config, clock }) => {
     }
 
     const [mediaRows] = await pool.query(
-      'SELECT display_key, thumb_key FROM pin_images WHERE pin_id = ?',
+      'SELECT tiny_key, small_key, thumb_key, medium_key, display_key FROM pin_images WHERE pin_id = ?',
       [pinId]
     );
 
@@ -928,7 +941,13 @@ export const createPinsService = ({ pool, config, clock }) => {
       await conn.query('DELETE FROM board_pins WHERE pin_id = ?', [pinId]);
     });
 
-    const keysToRemove = mediaRows.flatMap((m) => [m.display_key, m.thumb_key]);
+    const keysToRemove = mediaRows.flatMap((m) => [
+      m.tiny_key,
+      m.small_key,
+      m.thumb_key,
+      m.medium_key,
+      m.display_key,
+    ]);
     await deleteMediaKeys(config.uploadDir, keysToRemove);
   };
 

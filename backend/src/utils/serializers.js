@@ -19,8 +19,8 @@ export const serializePublicUser = (row, publicBaseUrl) => ({
   username: row.username,
   displayName: row.display_name,
   bio: row.bio || '',
-  avatarUrl: buildUserMediaUrl(publicBaseUrl, row.avatar_key),
-  coverUrl: buildUserMediaUrl(publicBaseUrl, row.cover_key),
+  avatarUrl: buildUserMediaUrl(publicBaseUrl, row.avatar_key, 'small'),
+  coverUrl: buildUserMediaUrl(publicBaseUrl, row.cover_key, 'medium'),
 });
 
 export const serializeOwnUser = (row, publicBaseUrl) => ({
@@ -30,12 +30,16 @@ export const serializeOwnUser = (row, publicBaseUrl) => ({
   creatorEnrolledAt: toIsoUtc(row.creator_enrolled_at),
 });
 
-export const serializePin = (row, { publicBaseUrl, tags = [], savedBoardIds = [], includeDetail = true }) => {
+export const serializePin = (
+  row,
+  { publicBaseUrl, tags = [], savedBoardIds = [], includeDetail = true }
+) => {
   const images = row.image_id
     ? [
         {
           id: row.image_id,
           ...buildPinMediaUrls(publicBaseUrl, row.image_id),
+          tinyPreview: row.image_tiny_data_uri || null,
           width: Number(row.image_width),
           height: Number(row.image_height),
           position: Number(row.image_position || 0),
@@ -50,7 +54,7 @@ export const serializePin = (row, { publicBaseUrl, tags = [], savedBoardIds = []
       id: row.creator_id,
       username: row.creator_username,
       displayName: row.creator_display_name,
-      avatarUrl: buildUserMediaUrl(publicBaseUrl, row.creator_avatar_key),
+      avatarUrl: buildUserMediaUrl(publicBaseUrl, row.creator_avatar_key, 'small'),
     },
     category: {
       id: row.category_id,
@@ -83,6 +87,9 @@ export const serializeBoard = (row, { publicBaseUrl, coverMediaIds = [] }) => ({
   pinCount: Number(row.pin_count || 0),
   coverUrls: coverMediaIds.map(
     (mediaId) => buildPinMediaUrls(publicBaseUrl, mediaId).thumbnailUrl
+  ),
+  smallCoverUrls: coverMediaIds.map(
+    (mediaId) => buildPinMediaUrls(publicBaseUrl, mediaId).smallUrl
   ),
   updatedAt: toIsoUtc(row.updated_at),
 });

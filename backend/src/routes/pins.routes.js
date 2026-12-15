@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { Router } from 'express';
 import { singleImageUpload } from '../middleware/upload.js';
 
@@ -30,10 +31,14 @@ export const createPinsRouter = ({ pinsService, auth, limiters }) => {
       const { fullPath, fileName } = await pinsService.getDownloadFile({
         pinId: req.params.id,
       });
+      const jpegBuffer = await sharp(fullPath)
+        .jpeg({ quality: 90, mozjpeg: true })
+        .toBuffer();
       res.setHeader('Content-Type', 'image/jpeg');
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.setHeader('Content-Length', String(jpegBuffer.length));
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      return res.sendFile(fullPath);
+      return res.status(200).send(jpegBuffer);
     } catch (error) {
       return next(error);
     }

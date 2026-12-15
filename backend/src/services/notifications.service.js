@@ -22,14 +22,18 @@ export const createNotificationsService = ({ pool, config, clock }) => {
       pinAvailable,
       pinThumbnailUrl:
         pinAvailable && row.pin_image_id
-          ? buildPinMediaUrls(config.publicBaseUrl, row.pin_image_id).thumbnailUrl
+          ? buildPinMediaUrls(config.publicBaseUrl, row.pin_image_id).smallUrl
           : null,
       actor: row.actor_id
         ? {
             id: row.actor_id,
             username: row.actor_username,
             displayName: row.actor_display_name,
-            avatarUrl: buildUserMediaUrl(config.publicBaseUrl, row.actor_avatar_key),
+            avatarUrl: buildUserMediaUrl(
+              config.publicBaseUrl,
+              row.actor_avatar_key,
+              'small'
+            ),
           }
         : null,
       reward: row.reward_id

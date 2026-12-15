@@ -1,9 +1,25 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { Router } from 'express';
 import { resolveSafeMediaPath } from '../services/media.service.js';
 
-const VALID_VARIANTS = new Set(['thumb', 'display']);
+const VALID_VARIANTS = new Set(['tiny', 'small', 'thumb', 'medium', 'display']);
 const SAFE_MEDIA_ID = /^[A-Za-z0-9_-]{3,80}$/;
+
+const contentTypeForKey = (storageKey) => {
+  const ext = path.extname(storageKey).toLowerCase();
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.png') return 'image/png';
+  return 'image/jpeg';
+};
+
+const pickPinVariantKey = (row, variant) => {
+  if (variant === 'tiny') return row.tiny_key || row.small_key || row.thumb_key;
+  if (variant === 'small') return row.small_key || row.thumb_key;
+  if (variant === 'thumb') return row.thumb_key || row.medium_key || row.display_key;
+  if (variant === 'medium') return row.medium_key || row.display_key;
+  return row.display_key;
+};
 
 export const createMediaRouter = ({ pool, config }) => {
   const router = Router();
@@ -20,7 +36,7 @@ export const createMediaRouter = ({ pool, config }) => {
       let storageKey = null;
 
       const [pinRows] = await pool.query(
-        `SELECT pi.display_key, pi.thumb_key
+        `SELECT pi.tiny_key, pi.small_key, pi.thumb_key, pi.medium_key, pi.display_key
          FROM pin_images pi
          INNER JOIN pins p ON p.id = pi.pin_id
          WHERE pi.id = ? AND p.status = 'published' AND p.deleted_at IS NULL
@@ -29,19 +45,38 @@ export const createMediaRouter = ({ pool, config }) => {
       );
 
       if (pinRows.length > 0) {
-        storageKey = variant === 'thumb' ? pinRows[0].thumb_key : pinRows[0].display_key;
+        storageKey = pickPinVariantKey(pinRows[0], variant);
       } else {
-        const avatarKey = `avatars/${mediaId}.jpg`;
-        const coverKey = `covers/${mediaId}.jpg`;
+        const avatarWebp = `avatars/${mediaId}.webp`;
+        const avatarJpg = `avatars/${mediaId}.jpg`;
+        const coverWebp = `covers/${mediaId}.webp`;
+        const coverJpg = `covers/${mediaId}.jpg`;
+
         const [userRows] = await pool.query(
-          `SELECT avatar_key, cover_key
+          `SELECT avatar_key, avatar_small_key, cover_key, cover_medium_key
            FROM users
-           WHERE avatar_key = ? OR cover_key = ?
+           WHERE avatar_key IN (?, ?) OR cover_key IN (?, ?)
            LIMIT 1`,
-          [avatarKey, coverKey]
+          [avatarWebp, avatarJpg, coverWebp, coverJpg]
         );
+
         if (userRows.length > 0) {
-          storageKey = userRows[0].avatar_key === avatarKey ? avatarKey : coverKey;
+          const user = userRows[0];
+          const isAvatar =
+            user.avatar_key === avatarWebp || user.avatar_key === avatarJpg;
+          if (isAvatar) {
+            storageKey =
+              (variant === 'small' || variant === 'thumb' || variant === 'tiny') &&
+              user.avatar_small_key
+                ? user.avatar_small_key
+                : user.avatar_key;
+          } else {
+            storageKey =
+              (variant === 'medium' || variant === 'thumb') &&
+              user.cover_medium_key
+                ? user.cover_medium_key
+                : user.cover_key;
+          }
         }
       }
 
@@ -58,17 +93,26 @@ export const createMediaRouter = ({ pool, config }) => {
         });
       }
 
+      let stat;
       try {
-        await fs.access(fullPath);
+        stat = await fs.stat(fullPath);
       } catch {
         return res.status(404).json({
           error: { code: 'NOT_FOUND', message: 'Media not found.' },
         });
       }
 
-      res.setHeader('Content-Type', 'image/jpeg');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      const etag = `"${mediaId}-${variant}-${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+      res.setHeader('ETag', etag);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      if (req.headers['if-none-match'] === etag) {
+        return res.status(304).end();
+      }
+
+      res.setHeader('Content-Type', contentTypeForKey(storageKey));
+      res.setHeader('Content-Length', String(stat.size));
       return res.sendFile(fullPath);
     } catch (error) {
       return next(error);

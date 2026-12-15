@@ -89,7 +89,10 @@ export const createUsersService = ({ pool, config, clock, pinsService, boardsSer
     }
 
     const currentRow = await fetchOwnUserRow(userId);
-    const oldKey = kind === 'cover' ? currentRow.cover_key : currentRow.avatar_key;
+    const oldKeys =
+      kind === 'cover'
+        ? [currentRow.cover_key, currentRow.cover_medium_key]
+        : [currentRow.avatar_key, currentRow.avatar_small_key];
 
     const stored = await processAndStoreProfileImage({
       buffer: file.buffer,
@@ -98,18 +101,23 @@ export const createUsersService = ({ pool, config, clock, pinsService, boardsSer
     });
 
     const column = kind === 'cover' ? 'cover_key' : 'avatar_key';
+    const secondaryColumn =
+      kind === 'cover' ? 'cover_medium_key' : 'avatar_small_key';
     try {
       await pool.query(
-        `UPDATE users SET ${column} = ?, updated_at = ? WHERE id = ?`,
-        [stored.key, toMysqlUtc(clock()), userId]
+        `UPDATE users SET ${column} = ?, ${secondaryColumn} = ?, updated_at = ? WHERE id = ?`,
+        [stored.key, stored.secondaryKey, toMysqlUtc(clock()), userId]
       );
     } catch (error) {
-      await deleteMediaKeys(config.uploadDir, [stored.key]);
+      await deleteMediaKeys(config.uploadDir, [stored.key, stored.secondaryKey]);
       throw error;
     }
 
-    if (oldKey && oldKey !== stored.key) {
-      await deleteMediaKeys(config.uploadDir, [oldKey]);
+    const keysToDelete = oldKeys.filter(
+      (k) => k && k !== stored.key && k !== stored.secondaryKey
+    );
+    if (keysToDelete.length > 0) {
+      await deleteMediaKeys(config.uploadDir, keysToDelete);
     }
 
     const updatedRow = await fetchOwnUserRow(userId);
@@ -158,6 +166,7 @@ export const createUsersService = ({ pool, config, clock, pinsService, boardsSer
          pi.width AS image_width,
          pi.height AS image_height,
          pi.position AS image_position,
+         pi.tiny_data_uri AS image_tiny_data_uri,
          (SELECT COUNT(*) FROM likes l WHERE l.pin_id = p.id) AS like_count
        FROM pins p
        INNER JOIN users u ON u.id = p.creator_id
@@ -228,6 +237,7 @@ export const createUsersService = ({ pool, config, clock, pinsService, boardsSer
            pi.width AS image_width,
            pi.height AS image_height,
            pi.position AS image_position,
+           pi.tiny_data_uri AS image_tiny_data_uri,
            (SELECT COUNT(*) FROM likes l WHERE l.pin_id = p.id) AS like_count,
            MAX(bp.saved_at) AS latest_saved_at
          FROM board_pins bp
@@ -243,7 +253,7 @@ export const createUsersService = ({ pool, config, clock, pinsService, boardsSer
            p.id, p.creator_id, p.category_id, p.title, p.description,
            p.status, p.published_at, p.allow_download, p.reward_eligible,
            u.username, u.display_name, u.avatar_key,
-           c.name, c.slug, pi.id, pi.width, pi.height, pi.position
+           c.name, c.slug, pi.id, pi.width, pi.height, pi.position, pi.tiny_data_uri
        ) AS saved_agg
        ${cursorClause}
        ORDER BY saved_agg.latest_saved_at DESC, saved_agg.id DESC
