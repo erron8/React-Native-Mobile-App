@@ -13,10 +13,15 @@ import { createPinsRouter } from './routes/pins.routes.js';
 import { createSearchRouter } from './routes/search.routes.js';
 import { createInteractionsRouter } from './routes/interactions.routes.js';
 import { createBoardsRouter } from './routes/boards.routes.js';
+import { createUsersRouter } from './routes/users.routes.js';
+import { createNotificationsRouter } from './routes/notifications.routes.js';
+import { createPreviewRouter } from './routes/preview.routes.js';
 import { createMediaRouter } from './routes/media.routes.js';
 import { createPinsService } from './services/pins.service.js';
 import { createInteractionsService } from './services/interactions.service.js';
 import { createBoardsService } from './services/boards.service.js';
+import { createUsersService } from './services/users.service.js';
+import { createNotificationsService } from './services/notifications.service.js';
 
 export const createApp = ({ pool, config, clock = () => new Date() }) => {
   const app = express();
@@ -43,6 +48,18 @@ export const createApp = ({ pool, config, clock = () => new Date() }) => {
   const pinsService = createPinsService({ pool, config, clock });
   const interactionsService = createInteractionsService({ pool, clock });
   const boardsService = createBoardsService({ pool, config, clock, pinsService });
+  const usersService = createUsersService({
+    pool,
+    config,
+    clock,
+    pinsService,
+    boardsService,
+  });
+  const notificationsService = createNotificationsService({
+    pool,
+    config,
+    clock,
+  });
   const context = {
     pool,
     config,
@@ -52,20 +69,25 @@ export const createApp = ({ pool, config, clock = () => new Date() }) => {
     pinsService,
     interactionsService,
     boardsService,
+    usersService,
+    notificationsService,
   };
 
   const apiV1 = express.Router();
   apiV1.use(createHealthRouter(context));
   apiV1.use(createAuthRouter(context));
+  apiV1.use(createUsersRouter(context));
   apiV1.use(createCategoriesRouter(context));
   apiV1.use(createFeedRouter(context));
   apiV1.use(createPinsRouter(context));
   apiV1.use(createInteractionsRouter(context));
   apiV1.use(createBoardsRouter(context));
+  apiV1.use(createNotificationsRouter(context));
   apiV1.use(createSearchRouter(context));
 
   app.use('/api/v1', apiV1);
   app.use(createMediaRouter(context));
+  app.use(createPreviewRouter(context));
 
   app.use(notFoundHandler);
   app.use(errorHandler);
