@@ -1,0 +1,398 @@
+openapi: 3.1.0
+info:
+  title: Folio V2 REST API
+  version: 1.0.0
+  description: >
+    Local course REST API for Folio V2 visual discovery, collections, publishing,
+    activity notifications, and simulated Creator Program analytics.
+servers:
+  - url: http://127.0.0.1:3000/api/v1
+    description: Local development API
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Opaque 30-day session token hashed server-side with SHA-256.
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            fields:
+              type: object
+              additionalProperties: { type: string }
+    PublicUser:
+      type: object
+      properties:
+        id: { type: string }
+        username: { type: string }
+        displayName: { type: string }
+        bio: { type: string }
+        avatarUrl: { type: [string, 'null'] }
+        coverUrl: { type: [string, 'null'] }
+    OwnUser:
+      allOf:
+        - $ref: '#/components/schemas/PublicUser'
+        - type: object
+          properties:
+            email: { type: string }
+            creatorStatus: { type: string, enum: [none, active, paused] }
+            creatorEnrolledAt: { type: [string, 'null'], format: date-time }
+    Session:
+      type: object
+      properties:
+        token: { type: string }
+        expiresAt: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/OwnUser' }
+    Category:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+    PinImage:
+      type: object
+      properties:
+        id: { type: string }
+        url: { type: string }
+        thumbnailUrl: { type: string }
+        width: { type: integer }
+        height: { type: integer }
+        position: { type: integer }
+    Pin:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        creator:
+          type: object
+          properties:
+            id: { type: string }
+            username: { type: string }
+            displayName: { type: string }
+            avatarUrl: { type: [string, 'null'] }
+        category: { $ref: '#/components/schemas/Category' }
+        tags:
+          type: array
+          items: { type: string }
+        images:
+          type: array
+          items: { $ref: '#/components/schemas/PinImage' }
+        likeCount: { type: integer }
+        liked: { type: boolean }
+        savedBoardIds:
+          type: array
+          items: { type: string }
+        allowDownload: { type: boolean }
+        rewardEligible: { type: boolean }
+        publishedAt: { type: string, format: date-time }
+    Board:
+      type: object
+      properties:
+        id: { type: string }
+        ownerId: { type: string }
+        title: { type: string }
+        description: { type: string }
+        isPrivate: { type: boolean }
+        pinCount: { type: integer }
+        coverUrls:
+          type: array
+          items: { type: string }
+        updatedAt: { type: string, format: date-time }
+    NotificationEvent:
+      type: object
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [like, save, creator_milestone] }
+        pinId: { type: [string, 'null'] }
+        pinTitle: { type: [string, 'null'] }
+        pinAvailable: { type: boolean }
+        pinThumbnailUrl: { type: [string, 'null'] }
+        actor:
+          type: [object, 'null']
+        reward:
+          type: [object, 'null']
+        createdAt: { type: string, format: date-time }
+        readAt: { type: [string, 'null'], format: date-time }
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Verify Express and MySQL connectivity
+      responses:
+        '200': { description: Connected }
+        '503': { description: Database unavailable }
+  /auth/register:
+    post:
+      operationId: registerUser
+      summary: Register a new member account
+      responses:
+        '201': { description: Created session }
+        '409': { description: Duplicate email or username }
+        '422': { description: Validation error }
+  /auth/login:
+    post:
+      operationId: loginUser
+      summary: Sign in with email and password
+      responses:
+        '200': { description: Active session }
+        '401': { description: Invalid credentials }
+  /auth/logout:
+    post:
+      operationId: logoutUser
+      security: [{ bearerAuth: [] }]
+      summary: Revoke current server session
+      responses:
+        '204': { description: Session revoked }
+  /auth/me:
+    get:
+      operationId: getCurrentUser
+      security: [{ bearerAuth: [] }]
+      summary: Fetch authenticated user profile and creator status
+      responses:
+        '200': { description: Current user }
+        '401': { description: Unauthorized }
+  /users/{id}:
+    get:
+      operationId: getPublicUser
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Public profile }
+        '404': { description: Not found }
+  /users/me:
+    patch:
+      operationId: updateCurrentUser
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Updated profile }
+  /users/me/avatar:
+    post:
+      operationId: uploadAvatar
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Updated avatar }
+  /users/me/cover:
+    post:
+      operationId: uploadCover
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Updated cover }
+  /users/{id}/pins:
+    get:
+      operationId: listUserPins
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Paginated created pins }
+  /users/{id}/boards:
+    get:
+      operationId: listUserBoards
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Public boards or all boards for owner }
+  /users/me/saved:
+    get:
+      operationId: listSavedPins
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Deduplicated saved pins across owned boards }
+  /categories:
+    get:
+      operationId: listCategories
+      responses:
+        '200': { description: All categories }
+  /feed:
+    get:
+      operationId: getFeed
+      responses:
+        '200': { description: Cursor-paginated discovery feed }
+  /pins/{id}:
+    get:
+      operationId: getPin
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Pin detail }
+        '404': { description: Not found }
+    patch:
+      operationId: updatePin
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Updated pin }
+        '403': { description: Forbidden }
+    delete:
+      operationId: deletePin
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '204': { description: Soft-deleted pin }
+  /pins:
+    post:
+      operationId: createPin
+      security: [{ bearerAuth: [] }]
+      summary: Publish a single-photo pin with Idempotency-Key
+      responses:
+        '201': { description: Created pin }
+        '200': { description: Replayed idempotent submission }
+        '409': { description: Idempotency conflict }
+  /pins/{id}/related:
+    get:
+      operationId: getRelatedPins
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Related and fallback discovery pins (max 12 combined) }
+  /pins/{id}/download:
+    get:
+      operationId: downloadPin
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Image bytes }
+        '403': { description: Download disabled }
+  /search:
+    get:
+      operationId: searchPins
+      responses:
+        '200': { description: Ranked search results }
+  /pins/{id}/like:
+    put:
+      operationId: likePin
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Idempotent like state }
+    delete:
+      operationId: unlikePin
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '204': { description: Unliked }
+  /pins/{id}/hide:
+    post:
+      operationId: hidePin
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Pin hidden for caller }
+  /pins/{id}/report:
+    post:
+      operationId: reportPin
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '201': { description: Open report created }
+        '200': { description: Existing open report }
+  /boards:
+    get:
+      operationId: listOwnedBoards
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Caller boards with optional q filter }
+    post:
+      operationId: createBoard
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Created board (atomically saving initialPinId if provided) }
+  /boards/{id}:
+    get:
+      operationId: getBoard
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Board metadata and saved pins }
+        '404': { description: Missing or private non-owner board }
+    patch:
+      operationId: updateBoard
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Updated board }
+    delete:
+      operationId: deleteBoard
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '204': { description: Board deleted while preserving pins }
+  /boards/{id}/pins/{pinId}:
+    put:
+      operationId: savePinToBoard
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: pinId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Pin saved to board }
+    delete:
+      operationId: removePinFromBoard
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: pinId, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Pin removed from board }
+  /notifications:
+    get:
+      operationId: listNotifications
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Recipient activity feed and unreadCount }
+  /notifications/{id}/read:
+    patch:
+      operationId: markNotificationRead
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Marked read }
+  /notifications/read-all:
+    post:
+      operationId: markAllNotificationsRead
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: All notifications marked read }
+  /creator/enroll:
+    post:
+      operationId: enrollCreator
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Enrolled in simulated Creator Program }
+        '200': { description: Already enrolled }
+  /pins/{id}/view-sessions:
+    post:
+      operationId: createViewSession
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Eligibility check and signed view proof token }
+  /pins/{id}/views:
+    post:
+      operationId: submitQualifiedView
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: View counted or deduplicated }
+        '422': { description: Invalid, early, or expired proof token }
+  /creator/dashboard:
+    get:
+      operationId: getCreatorDashboard
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Simulated period analytics }
+        '403': { description: Not enrolled }
+  /creator/pins:
+    get:
+      operationId: listCreatorPins
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Per-post creator analytics }
+  /creator/rewards:
+    get:
+      operationId: listCreatorRewards
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Immutable simulated milestone reward history }
