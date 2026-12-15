@@ -40,18 +40,38 @@ test('T07 & T08: feed pagination returns distinct IDs across pages, filters cate
       assert.equal(pin.category.id, 'c_photography');
     }
 
-    // Pin detail and valid JPEG media
+    // Pin detail and multi-variant WebP media with ETag + immutable caching
     const detailRes = await request(env.app).get('/api/v1/pins/id3');
     assert.equal(detailRes.status, 200);
     assert.equal(detailRes.body.data.title, 'Elegant Vase');
     assert.ok(detailRes.body.data.tags.includes('still-life'));
 
-    const mediaId = detailRes.body.data.images[0].id;
-    const mediaRes = await request(env.app).get(`/media/${mediaId}/display`);
-    assert.equal(mediaRes.status, 200);
-    assert.equal(mediaRes.headers['content-type'], 'image/jpeg');
-    assert.equal(mediaRes.body[0], 0xff);
-    assert.equal(mediaRes.body[1], 0xd8);
+    const img = detailRes.body.data.images[0];
+    assert.ok(img.tinyUrl && img.smallUrl && img.thumbnailUrl && img.mediumUrl && img.url);
+    assert.ok(img.tinyPreview && img.tinyPreview.startsWith('data:image/webp;base64,'));
+
+    const variantSizes = {};
+    for (const variant of ['tiny', 'small', 'thumb', 'medium', 'display']) {
+      const mRes = await request(env.app).get(`/media/${img.id}/${variant}`);
+      assert.equal(mRes.status, 200);
+      assert.equal(mRes.headers['content-type'], 'image/webp');
+      assert.ok(mRes.headers['cache-control'].includes('immutable'));
+      assert.ok(mRes.headers.etag);
+      // Verify RIFF....WEBP magic bytes
+      assert.equal(mRes.body.subarray(0, 4).toString('ascii'), 'RIFF');
+      assert.equal(mRes.body.subarray(8, 12).toString('ascii'), 'WEBP');
+      variantSizes[variant] = mRes.body.length;
+
+      // Conditional ETag request returns 304 Not Modified
+      const cachedRes = await request(env.app)
+        .get(`/media/${img.id}/${variant}`)
+        .set('If-None-Match', mRes.headers.etag);
+      assert.equal(cachedRes.status, 304);
+    }
+    assert.ok(variantSizes.tiny < variantSizes.small);
+    assert.ok(variantSizes.small < variantSizes.thumb);
+    assert.ok(variantSizes.thumb < variantSizes.medium);
+    assert.ok(variantSizes.medium <= variantSizes.display);
 
     // Missing pin -> 404
     const missing = await request(env.app).get('/api/v1/pins/does-not-exist');
