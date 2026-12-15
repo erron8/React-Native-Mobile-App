@@ -12,13 +12,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { FlashList } from '@shopify/flash-list';
-import { Lucide } from '@react-native-vector-icons/lucide';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import PinCard from '../../components/PinCard';
 import StatePanel from '../../components/StatePanel';
 import { COLORS, FONTS, RADII, SPACING } from '../../constants/theme';
+
+const folioLogo = require('../../../assets/folio-logo.webp');
 
 const Home = () => {
   const router = useRouter();
@@ -116,24 +117,15 @@ const Home = () => {
 
   const renderHeader = () => (
     <View style={styles.listHeader}>
-      {/* User Container */}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={user ? `Open ${user.displayName} profile` : 'Open Profile to sign in'}
-        style={styles.header}
-        onPress={() => router.push('/(tabs)/profile')}
-      >
-        <View style={styles.avatar}>
-          {user?.avatarUrl ? (
-            <Image
-              source={{ uri: user.avatarUrl }}
-              style={styles.avatarImage}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-            />
-          ) : (
-            <Lucide name="user-round" size={25} color={COLORS.ink} />
-          )}
+      {/* Brand Header Container */}
+      <View style={styles.header}>
+        <View style={styles.logoFrame}>
+          <Image
+            source={folioLogo}
+            style={styles.logoImage}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+          />
         </View>
 
         <View style={styles.profileText}>
@@ -144,8 +136,8 @@ const Home = () => {
             {user ? `@${user.username}` : 'Visual discovery & collections'}
           </Text>
         </View>
-      </Pressable>
-      {/* End User Container */}
+      </View>
+      {/* End Brand Header Container */}
 
       {/* Session Recovery Notice */}
       {restoreError ? (
@@ -328,16 +320,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     gap: SPACING.md,
   },
-  avatar: {
+  logoFrame: {
     width: 55,
     height: 55,
-    borderRadius: 30,
-    backgroundColor: COLORS.subtle,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderRadius: 15,
+    backgroundColor: COLORS.warm,
+    borderWidth: 1,
+    borderColor: COLORS.divider,
     overflow: 'hidden',
   },
-  avatarImage: {
+  logoImage: {
     width: '100%',
     height: '100%',
   },
