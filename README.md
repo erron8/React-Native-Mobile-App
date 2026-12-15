@@ -1,35 +1,123 @@
-# Folio
+# Folio V2
 
-Folio adalah prototipe aplikasi mobile bertema koleksi inspirasi visual. Proyek ini dibuat untuk UTS Aplikasi Berbasis Platform dengan React Native, Expo, dan JavaScript.
+Folio adalah aplikasi mobile koleksi inspirasi visual, publikasi fotografi, dan simulasi Creator Studio. Proyek ini berkembang dari prototipe UTS Aplikasi Berbasis Platform (V1) menjadi aplikasi React Native + Expo SDK 58 yang terhubung penuh ke REST API Express.js dan database relasional MySQL 8.
 
-## Layar dan navigasi
+## Fitur utama V2
 
-Lima tab utama menggunakan Bottom Tab Navigation dari Expo Router.
+- **Autentikasi & Guest Browsing**: Tamu dapat menjelajahi Home, Search, Pin Detail, viewer layar penuh, dan profil kreator publik tanpa dipaksa login. Saat tamu menekan aksi member (Save, Like, Download, Add, Notifications), aplikasi menyimpan tujuan aksi, mengarahkan ke Login/Register, dan melanjutkan aksi otomatis setelah berhasil masuk.
+- **Home Feed & Kategori**: Masonry 2 kolom dengan `@shopify/flash-list`, filter kategori dinamis, cursor pagination, pull-to-refresh, controlled prefetching (6 thumbnail di depan), dan pemulihan posisi scroll.
+- **Pin Detail & Fullscreen Photo Viewer**: Preview rasio tetap `5:8` dengan progressive loading (thumbnail ter-cache → medium 1080px WebP), ketuk foto untuk membuka viewer layar penuh (`contain`, uncropped) beresolusi 2048px WebP, Like optimistik dengan rollback, Save ke banyak board dengan Undo, Share native + Copy LAN link (`/p/:id`), Download ke galeri (jika diizinkan kreator), Hide, Report, dan rekomendasi serupa (`More to explore` & `More to discover`).
+- **Boards & Koleksi**: CRUD board publik/privat, pencarian board di server, transaksi atomik saat membuat board sambil menyimpan pin pertama, tab `Boards`, `Saved` (terdeduplikasi), dan `Created` di Profile.
+- **Publishing & Media Pipeline**: Unggah foto dari galeri dengan `Idempotency-Key` anti-duplikat, validasi format/ukuran (`<= 10 MiB`, `<= 40 MP`), auto-orientasi EXIF, strip metadata, dan generasi 5 varian WebP (`tiny 32px`, `small 200px`, `thumb 560px`, `medium 1080px`, `display 2048px`) dengan `ETag` + `Cache-Control: immutable`.
+- **Notifications**: Inbox aktivitas khusus penerima (`like`, `save`, `creator_milestone`) terkelompok `Today` / `Yesterday` / `Earlier`, badge unread di tab bar, mark-as-read, dan mark-all-read tanpa pernah membocorkan nama board privat.
+- **Creator Studio (Simulasi Akademik)**: Pendaftaran eksplisit, pelacakan qualified view 3 detik penuh dengan token bertanda tangan HMAC (1 view per viewer/pin/hari zona `Asia/Makassar`), akuntansi transaksi milestone Rp10.000 per 1.000 qualified views per post secara terpisah, dashboard periode (`7d`/`30d`/`All`), dan riwayat reward historis. *Tidak ada transaksi uang nyata atau penarikan dana.*
 
-- **Home** menampilkan feed dengan filter kategori.
-- **Search** menampilkan topik dan rekomendasi pin.
-- **Add** menampilkan prototipe form unggah foto.
-- **Notifications** menampilkan contoh aktivitas dalam grup Today dan Yesterday.
-- **Profile** menampilkan profil dan empat board.
+## Arsitektur & struktur direktori
 
-Ketuk kartu di Home untuk membuka **Pin Detail** lewat Stack Navigation. ID kartu menentukan foto, judul, kategori, dan deskripsi yang ditampilkan. Panah kembali di header membawa ke Home.
+```text
+.
+├── src/
+│   ├── app/                  # Expo Router (5 Bottom Tabs + Stack screens)
+│   ├── components/           # PinCard, BoardCard, BoardPickerSheet, FullscreenPhotoModal, StatePanel
+│   ├── constants/            # Token desain Folio & helper format IDR
+│   ├── context/              # AuthContext (Expo SecureStore + isolasi cache per akun)
+│   └── services/             # REST API client (fetch + AbortSignal + Bearer token)
+├── backend/
+│   ├── database/             # Provisioning SQL, 6 migrasi MySQL 8, seed & media backfill
+│   ├── scripts/              # Benchmark performa gambar (benchmarkImages.js)
+│   ├── src/                  # Express /api/v1, /media/:id/:variant, /p/:id, services & middleware
+│   ├── tests/                # Suite tes integrasi node:test + Supertest (MySQL nyata)
+│   └── openapi.yaml          # Kontrak OpenAPI 3.1
+└── assets/                   # Aset lokal asli + varian WebP terkompresi untuk Search topics
+```
 
-## Cara menjalankan
+## Prasyarat
 
-Gunakan Node.js 22.13 atau lebih baru pada lini 22. Jalankan dari folder proyek.
+- Node.js 22.13+ (diuji pada Node v22.20.0)
+- MySQL 8.0+ lokal (standalone MySQL direkomendasikan)
+- Expo Go untuk SDK 58 di iPhone fisik dan/atau Android Emulator pada jaringan Wi-Fi yang sama
+
+## Setup lokal
+
+### 1. Siapkan MySQL 8
+
+Buat schema `folio_v2`, `folio_v2_test`, dan `folio_v2_demo` beserta akun terbatas `folio_app` (DML) dan `folio_migrate` (DDL+DML) menggunakan template [backend/database/provision.sql](backend/database/provision.sql) setelah mengganti placeholder password.
+
+### 2. Konfigurasi environment
+
+Salin template environment (jangan pernah commit file `.env` yang berisi kredensial):
+
+```sh
+cp backend/.env.example backend/.env
+cp .env.example .env.local
+```
+
+Isi `DB_PASSWORD`, `DB_MIGRATE_PASSWORD`, `VIEW_SIGNING_SECRET` (acak 32-byte hex), dan ganti `MAC_LAN_IP` dengan IP Wi-Fi Mac Anda (misalnya cek dengan `ipconfig getifaddr en0`) agar iPhone fisik dan Android emulator dapat mengakses API, gambar, dan tautan share `/p/:id` di jaringan lokal yang sama.
+
+### 3. Install, migrasi, seed, dan jalankan backend
 
 ```sh
 npm ci
-npm start
+npm --prefix backend ci
+npm --prefix backend run db:migrate
+npm --prefix backend run db:seed
+npm --prefix backend run dev
 ```
 
-Pindai QR dengan Expo Go untuk SDK 58, atau tekan `a` untuk membuka aplikasi di emulator Android.
+Verifikasi kesehatan server dan database:
+
+```sh
+curl http://127.0.0.1:3000/api/v1/health
+# {"status":"ok","database":"connected"}
+```
+
+Untuk migrasi foto lama ke 5 varian WebP:
+
+```sh
+npm --prefix backend run media:backfill
+```
+
+### 4. Jalankan aplikasi Expo
+
+```sh
+npx expo start --lan
+```
+
+Pindai QR dengan Expo Go untuk SDK 58 di iPhone (Wi-Fi yang sama), atau tekan `a` untuk emulator Android.
+
+### 5. Akun demo & demonstrasi Creator Program (999 → 1.000)
+
+Seed standar menyediakan 3 akun demo dengan password `FolioDemo123!`:
+
+- **Creator A**: `aya@folio.test` (`@aya`)
+- **Collector B**: `rio@folio.test` (`@rio`)
+- **Curator C**: `sara@folio.test` (`@sara`)
+
+Untuk demo milestone Creator Studio yang terisolasi pada schema `folio_v2_demo` (siapkan `backend/.env.demo` dengan `DB_NAME=folio_v2_demo` dan `ALLOW_CREATOR_DEMO_SEED=true`):
+
+```sh
+ENV_FILE=.env.demo npm --prefix backend run db:migrate
+ENV_FILE=.env.demo npm --prefix backend run db:seed:creator
+ENV_FILE=.env.demo npm --prefix backend run dev
+```
+
+Alur demo 2 akun:
+1. Login sebagai `aya@folio.test` → buka **Profile → Creator Studio** dan tunjukkan post *Morning Horizon Study* berada di **999 / 1.000 qualified views** (`Rp0` simulated).
+2. Login sebagai `rio@folio.test` → buka *Morning Horizon Study* dan tahan layar tetap fokus selama **3 detik penuh**.
+3. Kembali ke akun `aya@folio.test` dan refresh **Creator Studio** + **Notifications** → terlihat tepat **1 milestone grant (`Rp10.000` simulated)** dan 1 notifikasi milestone. Mengulangi view dari `rio` pada hari WITA yang sama tidak menambah grant kedua.
+
+### 6. Pengujian otomatis & benchmark gambar
+
+```sh
+npm --prefix backend test
+node backend/scripts/benchmarkImages.js
+```
 
 ## Aset dan referensi
 
-Folio memakai ikon Lucide serta font DM Sans dan DM Serif Display. Placeholder selama pengembangan menggunakan Placehold.co. [Lucide](https://lucide.dev/) · [DM Fonts](https://github.com/googlefonts/dm-fonts) · [Placehold.co](https://placehold.co/)
+Folio memakai ikon Lucide serta font DM Sans dan DM Serif Display. [Lucide](https://lucide.dev/) · [DM Fonts](https://github.com/googlefonts/dm-fonts)
 
-Foto yang dikreditkan ke fotografer Unsplash menggunakan lisensi standar Unsplash. [Unsplash License](https://unsplash.com/license)
+Foto yang dikreditkan ke fotografer Unsplash menggunakan lisensi standar Unsplash dan dikecualikan dari kelayakan reward Creator Program. [Unsplash License](https://unsplash.com/license)
 
 **Home**
 
