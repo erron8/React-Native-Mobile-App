@@ -11,7 +11,7 @@ import { Image } from 'expo-image';
 import { Lucide } from '@react-native-vector-icons/lucide';
 import { COLORS, FONTS, RADII, SPACING } from '../constants/theme';
 
-const FullscreenPhotoModal = ({ visible, imageUrl, title, onClose }) => {
+const FullscreenPhotoModal = ({ visible, imageUrl, previewUrl, title, onClose }) => {
   const insets = useSafeAreaInsets();
   const [failed, setFailed] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
@@ -57,14 +57,17 @@ const FullscreenPhotoModal = ({ visible, imageUrl, title, onClose }) => {
                 <Text style={styles.retryLabel}>Retry</Text>
               </Pressable>
             </View>
-          ) : imageUrl ? (
+          ) : visible && imageUrl ? (
             <Image
               key={`${imageUrl}-${retryKey}`}
               source={{ uri: imageUrl }}
+              placeholder={previewUrl ? { uri: previewUrl } : undefined}
+              placeholderContentFit="contain"
               style={styles.fullImage}
               contentFit="contain"
               transition={150}
               cachePolicy="memory-disk"
+              priority="high"
               onError={() => setFailed(true)}
             />
           ) : null}

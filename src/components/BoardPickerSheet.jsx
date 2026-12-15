@@ -244,7 +244,7 @@ const BoardPickerSheet = ({
                   renderItem={({ item }) => {
                     const isSaved = savedBoardIds.includes(item.id);
                     const isBusy = busyBoardId === item.id;
-                    const cover = item.coverUrls?.[0] || null;
+                    const cover = item.smallCoverUrls?.[0] || item.coverUrls?.[0] || null;
                     return (
                       <Pressable
                         accessibilityRole="button"
@@ -257,8 +257,10 @@ const BoardPickerSheet = ({
                           {cover ? (
                             <Image
                               source={{ uri: cover }}
+                              recyclingKey={item.id}
                               style={styles.thumbImg}
                               contentFit="cover"
+                              cachePolicy="memory-disk"
                             />
                           ) : (
                             <Lucide name="folder" size={18} color={COLORS.muted} />

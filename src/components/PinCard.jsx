@@ -13,7 +13,10 @@ const getBoundedAspectRatio = (image) => {
 const PinCard = ({ pin, onPress }) => {
   const primaryImage = pin?.images?.[0] || null;
   const aspectRatio = getBoundedAspectRatio(primaryImage);
-  const imageUri = primaryImage?.thumbnailUrl || primaryImage?.url || null;
+  const feedUri = primaryImage?.thumbnailUrl || primaryImage?.mediumUrl || primaryImage?.url || null;
+  const placeholderSource = primaryImage?.tinyPreview
+    ? { uri: primaryImage.tinyPreview }
+    : undefined;
 
   return (
     <Pressable
@@ -24,13 +27,17 @@ const PinCard = ({ pin, onPress }) => {
     >
       {/* Photo Container */}
       <View style={[styles.photoFrame, { aspectRatio }]}>
-        {imageUri ? (
+        {feedUri ? (
           <Image
-            source={{ uri: imageUri }}
+            source={{ uri: feedUri }}
+            placeholder={placeholderSource}
+            placeholderContentFit="cover"
+            recyclingKey={pin.id}
             style={styles.photo}
             contentFit="cover"
-            transition={150}
+            transition={140}
             cachePolicy="memory-disk"
+            priority="normal"
           />
         ) : null}
       </View>
@@ -57,7 +64,7 @@ const styles = StyleSheet.create({
   photoFrame: {
     width: '100%',
     borderRadius: RADII.image,
-    backgroundColor: COLORS.subtle,
+    backgroundColor: COLORS.warm,
     overflow: 'hidden',
   },
   photo: {

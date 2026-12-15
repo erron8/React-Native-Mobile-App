@@ -20,25 +20,28 @@ const BoardCard = ({ board, showPrivacyLock = false, onPress }) => {
           <>
             <Image
               source={{ uri: coverUrls[0] }}
+              recyclingKey={`${board.id}-0`}
               style={styles.coverHalf}
               contentFit="cover"
-              transition={150}
+              transition={140}
               cachePolicy="memory-disk"
             />
             <Image
               source={{ uri: coverUrls[1] }}
+              recyclingKey={`${board.id}-1`}
               style={styles.coverHalf}
               contentFit="cover"
-              transition={150}
+              transition={140}
               cachePolicy="memory-disk"
             />
           </>
         ) : coverUrls.length === 1 ? (
           <Image
             source={{ uri: coverUrls[0] }}
+            recyclingKey={`${board.id}-0`}
             style={styles.coverFull}
             contentFit="cover"
-            transition={150}
+            transition={140}
             cachePolicy="memory-disk"
           />
         ) : (
