@@ -1,122 +1,279 @@
-import { useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { DMSans_500Medium } from '@expo-google-fonts/dm-sans/500Medium';
-import { DMSans_700Bold } from '@expo-google-fonts/dm-sans/700Bold';
-import { DMSerifDisplay_400Regular } from '@expo-google-fonts/dm-serif-display/400Regular';
-import { Lucide } from '@react-native-vector-icons/lucide';
-import { useFonts } from 'expo-font';
 import { useRouter } from 'expo-router';
-
-import pins from '../../data/homePins';
-
-const categories = ['For you', 'Art & form', 'Photography'];
+import { Image } from 'expo-image';
+import { FlashList } from '@shopify/flash-list';
+import { Lucide } from '@react-native-vector-icons/lucide';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useAuth } from '../../context/AuthContext';
+import { api } from '../../services/api';
+import PinCard from '../../components/PinCard';
+import StatePanel from '../../components/StatePanel';
+import { COLORS, FONTS, RADII, SPACING } from '../../constants/theme';
 
 const Home = () => {
-  const [selectedCategory, setSelectedCategory] = useState('For you');
-  const [fontsLoaded] = useFonts({
-    DMSerifDisplay_400Regular,
-    DMSans_500Medium,
-    DMSans_700Bold,
+  const router = useRouter();
+  const { user, accountScope, restoreError, restoreSession } = useAuth();
+  const [selectedCategoryId, setSelectedCategoryId] = useState(null);
+
+  const categoriesQuery = useQuery({
+    queryKey: ['categories'],
+    queryFn: () => api.getCategories(),
+    staleTime: 5 * 60_000,
   });
 
-  const visiblePins =
-    selectedCategory === 'For you'
-      ? pins
-      : pins.filter((pin) => pin.category === selectedCategory);
+  const feedQuery = useInfiniteQuery({
+    queryKey: [accountScope, 'feed', selectedCategoryId || 'all'],
+    queryFn: ({ pageParam, signal }) =>
+      api.getFeed(
+        {
+          categoryId: selectedCategoryId || undefined,
+          limit: 20,
+          cursor: pageParam || undefined,
+        },
+        signal
+      ),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage?.nextCursor || undefined,
+  });
 
-  const rows = [visiblePins.slice(0, 2), visiblePins.slice(2, 4)];
+  const categories = useMemo(
+    () => [
+      { id: null, name: 'For you' },
+      ...(categoriesQuery.data?.data || []),
+    ],
+    [categoriesQuery.data]
+  );
 
-  const router = useRouter();
+  const pins = useMemo(() => {
+    const pages = feedQuery.data?.pages || [];
+    const seen = new Set();
+    const list = [];
+    for (const page of pages) {
+      for (const pin of page?.data || []) {
+        if (!seen.has(pin.id)) {
+          seen.add(pin.id);
+          list.push(pin);
+        }
+      }
+    }
+    return list;
+  }, [feedQuery.data]);
 
-  return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+  const handleOpenPin = (pin) => {
+    router.push({
+      pathname: '/pin/[id]',
+      params: { id: pin.id },
+    });
+  };
+
+  const handleEndReached = () => {
+    if (
+      feedQuery.hasNextPage &&
+      !feedQuery.isFetchingNextPage &&
+      !feedQuery.isFetchNextPageError
+    ) {
+      feedQuery.fetchNextPage();
+    }
+  };
+
+  const renderHeader = () => (
+    <View style={styles.listHeader}>
       {/* User Container */}
-      <View style={styles.header}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={user ? `Open ${user.displayName} profile` : 'Open Profile to sign in'}
+        style={styles.header}
+        onPress={() => router.push('/(tabs)/profile')}
+      >
         <View style={styles.avatar}>
-          <Lucide name="user-round" size={25} color="#241F20" />
+          {user?.avatarUrl ? (
+            <Image
+              source={{ uri: user.avatarUrl }}
+              style={styles.avatarImage}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+            />
+          ) : (
+            <Lucide name="user-round" size={25} color={COLORS.ink} />
+          )}
         </View>
 
         <View style={styles.profileText}>
-          <Text
-            accessibilityRole="header"
-            style={[styles.title, fontsLoaded && styles.titleFont]}
-          >
-            Lebron James
+          <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
+            {user ? user.displayName : 'Folio'}
           </Text>
-          <Text style={[styles.subtitle, fontsLoaded && styles.mediumFont]}>
-            Goat
+          <Text style={styles.subtitle} numberOfLines={1}>
+            {user ? `@${user.username}` : 'Visual discovery & collections'}
           </Text>
         </View>
-      </View>
+      </Pressable>
       {/* End User Container */}
 
-      {/* Category Container */}
-      <View style={styles.categoryRow}>
-        {categories.map((category) => {
-          const isSelected = selectedCategory === category;
+      {/* Session Recovery Notice */}
+      {restoreError ? (
+        <View style={styles.noticeBanner}>
+          <Text style={styles.noticeText}>{restoreError}</Text>
+          <Pressable
+            accessibilityRole="button"
+            style={styles.noticeButton}
+            onPress={restoreSession}
+          >
+            <Text style={styles.noticeButtonText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {/* End Session Recovery Notice */}
 
+      {/* Category Container */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.categoryRow}
+      >
+        {categories.map((category) => {
+          const isSelected = selectedCategoryId === category.id;
           return (
             <Pressable
-              key={category}
+              key={category.id || 'for-you'}
               accessibilityRole="button"
               accessibilityState={{ selected: isSelected }}
               style={[styles.chip, isSelected && styles.selectedChip]}
-              onPress={() => setSelectedCategory(category)}
+              onPress={() => setSelectedCategoryId(category.id)}
             >
               <Text
-                style={[
-                  styles.chipLabel,
-                  fontsLoaded && styles.mediumFont,
-                  isSelected && styles.selectedChipLabel,
-                ]}
+                style={[styles.chipLabel, isSelected && styles.selectedChipLabel]}
               >
-                {category}
+                {category.name}
               </Text>
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
       {/* End Category Container */}
-
-      {/* Feed Container */}
-      <View style={styles.feed}>
-        {rows.map((row, rowIndex) => (
-          <View key={rowIndex} style={styles.feedRow}>
-            {row.map((pin) => (
-  <Pressable
-    key={pin.id}
-    style={styles.pinCard}
-    accessibilityRole="button"
-    accessibilityLabel={pin.title}
-    onPress={() =>
-      router.push({
-        pathname: '/pin/[id]',
-        params: { id: pin.id },
-      })
-    }
-  >
-    {/* Photo Container */}
-    <View style={styles.photoContainer}>
-      <Image
-        source={pin.image}
-        style={styles.photo}
-        resizeMode="cover"
-      />
     </View>
-    {/* End Photo Container */}
+  );
 
-    {/* Title Container */}
-    <Text style={[styles.pinTitle, fontsLoaded && styles.boldFont]}>
-      {pin.title}
-    </Text>
-    {/* End Title Container */}
-  </Pressable>
-))}
+  const renderFooter = () => {
+    if (feedQuery.isFetchingNextPage) {
+      return (
+        <View style={styles.footer}>
+          <ActivityIndicator size="small" color={COLORS.ink} />
+        </View>
+      );
+    }
+    if (feedQuery.isFetchNextPageError) {
+      return (
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>Could not load more pins.</Text>
+          <Pressable
+            accessibilityRole="button"
+            style={styles.retryPill}
+            onPress={() => feedQuery.fetchNextPage()}
+          >
+            <Text style={styles.retryPillText}>Retry</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    if (pins.length > 0 && !feedQuery.hasNextPage) {
+      return (
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>You are all caught up.</Text>
+        </View>
+      );
+    }
+    return <View style={styles.footerSpacer} />;
+  };
+
+  const renderEmpty = () => {
+    if (feedQuery.isLoading) {
+      return (
+        <StatePanel
+          loading
+          title="Loading inspiration"
+          message="Fetching the latest photographs from Folio."
+        />
+      );
+    }
+
+    if (feedQuery.isError) {
+      return (
+        <StatePanel
+          icon="wifi-off"
+          title="Unable to load feed"
+          message={
+            feedQuery.error?.message ||
+            'Check your local server and Wi-Fi connection, then try again.'
+          }
+          actionLabel="Try again"
+          onAction={() => feedQuery.refetch()}
+        />
+      );
+    }
+
+    return (
+      <StatePanel
+        icon="image"
+        title="No pins in this topic yet"
+        message="Explore all topics or publish the first photograph here."
+        actionLabel={selectedCategoryId ? 'Show For you' : 'Refresh'}
+        onAction={() => {
+          if (selectedCategoryId) {
+            setSelectedCategoryId(null);
+          } else {
+            feedQuery.refetch();
+          }
+        }}
+      />
+    );
+  };
+
+  return (
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      {/* Masonry Feed Container */}
+      <FlashList
+        data={pins}
+        masonry
+        numColumns={2}
+        keyExtractor={(item) => item.id}
+        ListHeaderComponent={renderHeader}
+        ListEmptyComponent={renderEmpty}
+        ListFooterComponent={renderFooter}
+        contentContainerStyle={styles.listContent}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={0.4}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={feedQuery.isRefetching && !feedQuery.isFetchingNextPage}
+            onRefresh={() => {
+              categoriesQuery.refetch();
+              feedQuery.refetch();
+            }}
+            tintColor={COLORS.ink}
+          />
+        }
+        renderItem={({ item, index }) => (
+          <View
+            style={
+              index % 2 === 0 ? styles.leftColumnItem : styles.rightColumnItem
+            }
+          >
+            <PinCard pin={item} onPress={handleOpenPin} />
           </View>
-        ))}
-      </View>
-      {/* End Feed Container */}
+        )}
+      />
+      {/* End Masonry Feed Container */}
     </SafeAreaView>
   );
 };
@@ -124,106 +281,136 @@ const Home = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
+  },
+  listContent: {
+    paddingBottom: SPACING.lg,
+  },
+  listHeader: {
+    marginBottom: SPACING.md,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 15,
-    paddingHorizontal: 20,
-    gap: 15,
+    paddingTop: SPACING.md,
+    paddingHorizontal: SPACING.lg,
+    gap: SPACING.md,
   },
   avatar: {
-    width: 60,
-    height: 60,
+    width: 55,
+    height: 55,
     borderRadius: 30,
-    backgroundColor: '#F4F2F0',
+    backgroundColor: COLORS.subtle,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
   },
   profileText: {
-    flexShrink: 1,
+    flex: 1,
   },
   title: {
-    color: '#241F20',
+    fontFamily: FONTS.serif,
+    color: COLORS.ink,
     fontSize: 35,
     lineHeight: 40,
-    letterSpacing: -1,
-    includeFontPadding: false,
-  },
-  titleFont: {
-    fontFamily: 'DMSerifDisplay_400Regular',
+    letterSpacing: -0.5,
   },
   subtitle: {
-    color: '#696466',
+    fontFamily: FONTS.medium,
+    color: COLORS.muted,
     fontSize: 15,
     lineHeight: 20,
-    includeFontPadding: false,
   },
-  mediumFont: {
-    fontFamily: 'DMSans_500Medium',
+  noticeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: SPACING.lg,
+    marginTop: SPACING.md,
+    padding: SPACING.md,
+    borderRadius: RADII.image,
+    backgroundColor: COLORS.warm,
+    gap: SPACING.sm,
   },
-  boldFont: {
-    fontFamily: 'DMSans_700Bold',
+  noticeText: {
+    flex: 1,
+    fontFamily: FONTS.medium,
+    fontSize: 13,
+    color: COLORS.ink,
+  },
+  noticeButton: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.xs,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.ink,
+  },
+  noticeButtonText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    color: COLORS.surface,
   },
   categoryRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: 20,
-    marginTop: 20,
-    gap: 5,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.lg,
+    gap: SPACING.sm,
   },
   chip: {
-    minHeight: 35,
-    minWidth: 60,
-    paddingHorizontal: 10,
-    borderRadius: 20,
-    backgroundColor: '#F4F2F0',
+    minHeight: 40,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.subtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
   selectedChip: {
-    backgroundColor: '#241F20',
+    backgroundColor: COLORS.ink,
   },
   chipLabel: {
-    color: '#241F20',
+    fontFamily: FONTS.medium,
+    color: COLORS.ink,
     fontSize: 15,
     lineHeight: 20,
-    includeFontPadding: false,
   },
   selectedChipLabel: {
-    color: '#FFFFFF',
+    color: COLORS.surface,
   },
-  feed: {
-    flex: 1,
-    paddingHorizontal: 20,
-    paddingBottom: 15,
-    marginTop: 15,
-    gap: 15,
+  leftColumnItem: {
+    paddingLeft: SPACING.lg,
+    paddingRight: SPACING.xs,
   },
-  feedRow: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 15,
+  rightColumnItem: {
+    paddingLeft: SPACING.xs,
+    paddingRight: SPACING.lg,
   },
-  pinCard: {
-    flex: 1,
-    gap: 5,
+  footer: {
+    paddingVertical: SPACING.lg,
+    alignItems: 'center',
+    gap: SPACING.sm,
   },
-  photoContainer: {
-    flex: 1,
-    borderRadius: 10,
-    backgroundColor: '#F4F2F0',
-    overflow: 'hidden',
+  footerSpacer: {
+    height: SPACING.md,
   },
-  photo: {
-    width: '100%',
-    height: '100%',
+  footerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    color: COLORS.muted,
   },
-  pinTitle: {
-    color: '#241F20',
-    fontSize: 15,
-    lineHeight: 20,
+  retryPill: {
+    minHeight: 40,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    color: COLORS.surface,
   },
 });
 
