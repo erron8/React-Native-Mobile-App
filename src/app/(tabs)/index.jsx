@@ -179,6 +179,7 @@ const Home = () => {
               onPress={() => setSelectedCategoryId(category.id)}
             >
               <Text
+                numberOfLines={1}
                 style={[styles.chipLabel, isSelected && styles.selectedChipLabel]}
               >
                 {category.name}
@@ -385,13 +386,17 @@ const styles = StyleSheet.create({
     color: COLORS.surface,
   },
   categoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: SPACING.lg,
     paddingTop: SPACING.lg,
     gap: SPACING.sm,
   },
   chip: {
+    flexShrink: 0,
     minHeight: 40,
-    paddingHorizontal: SPACING.md,
+    paddingHorizontal: 18,
+    paddingVertical: SPACING.sm,
     borderRadius: RADII.pill,
     backgroundColor: COLORS.subtle,
     alignItems: 'center',
@@ -405,6 +410,7 @@ const styles = StyleSheet.create({
     color: COLORS.ink,
     fontSize: 15,
     lineHeight: 20,
+    includeFontPadding: false,
   },
   selectedChipLabel: {
     color: COLORS.surface,
