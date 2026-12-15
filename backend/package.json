@@ -10,6 +10,7 @@
     "db:migrate": "node database/migrate.js",
     "db:seed": "node database/seed.js",
     "db:seed:creator": "node database/seedCreatorDemo.js",
+    "media:backfill": "node database/migrateMediaVariants.js",
     "test": "NODE_ENV=test node --test --test-concurrency=1 tests/*.test.js"
   },
   "dependencies": {

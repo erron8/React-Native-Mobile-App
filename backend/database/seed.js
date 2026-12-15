@@ -571,6 +571,7 @@ export const seedDatabase = async (config = loadConfig()) => {
 
     for (const user of SEED_USERS) {
       let coverKey = null;
+      let coverMediumKey = null;
       if (user.coverAsset) {
         const coverBuffer = await fs.readFile(path.join(repoRoot, user.coverAsset));
         const stored = await processAndStoreProfileImage({
@@ -580,15 +581,17 @@ export const seedDatabase = async (config = loadConfig()) => {
           mediaId: `u_cover_${user.id}`,
         });
         coverKey = stored.key;
+        coverMediumKey = stored.secondaryKey;
       }
 
       await pool.query(
-        `INSERT INTO users (id, email, username, display_name, bio, password_hash, cover_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO users (id, email, username, display_name, bio, password_hash, cover_key, cover_medium_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            display_name = VALUES(display_name),
            bio = VALUES(bio),
-           cover_key = COALESCE(users.cover_key, VALUES(cover_key))`,
+           cover_key = VALUES(cover_key),
+           cover_medium_key = VALUES(cover_medium_key)`,
         [
           user.id,
           user.email,
@@ -597,6 +600,7 @@ export const seedDatabase = async (config = loadConfig()) => {
           user.bio,
           passwordHash,
           coverKey,
+          coverMediumKey,
         ]
       );
     }
@@ -662,20 +666,31 @@ export const seedDatabase = async (config = loadConfig()) => {
       );
 
       await pool.query(
-        `INSERT INTO pin_images (id, pin_id, display_key, thumb_key, width, height, position)
-         VALUES (?, ?, ?, ?, ?, ?, 0)
+        `INSERT INTO pin_images (
+           id, pin_id, display_key, thumb_key, tiny_key, small_key, medium_key,
+           width, height, tiny_data_uri, position
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
          ON DUPLICATE KEY UPDATE
            display_key = VALUES(display_key),
            thumb_key = VALUES(thumb_key),
+           tiny_key = VALUES(tiny_key),
+           small_key = VALUES(small_key),
+           medium_key = VALUES(medium_key),
            width = VALUES(width),
-           height = VALUES(height)`,
+           height = VALUES(height),
+           tiny_data_uri = VALUES(tiny_data_uri)`,
         [
           processed.id,
           pin.id,
           processed.displayKey,
           processed.thumbKey,
+          processed.tinyKey,
+          processed.smallKey,
+          processed.mediumKey,
           processed.width,
           processed.height,
+          processed.tinyDataUri,
         ]
       );
 
