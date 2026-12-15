@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -24,6 +24,9 @@ const Home = () => {
   const router = useRouter();
   const { user, accountScope, restoreError, restoreSession } = useAuth();
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
+  const prefetchedUrlsRef = useRef(new Set());
+  const pinsRef = useRef([]);
+  const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 20 });
 
   const categoriesQuery = useQuery({
     queryKey: ['categories'],
@@ -66,8 +69,33 @@ const Home = () => {
         }
       }
     }
+    pinsRef.current = list;
     return list;
   }, [feedQuery.data]);
+
+  // Controlled lookahead prefetching: only next 6 upcoming feed thumbnails
+  const handleViewableItemsChanged = useCallback(({ viewableItems }) => {
+    if (!viewableItems || viewableItems.length === 0) return;
+    let maxIdx = -1;
+    for (const entry of viewableItems) {
+      if (typeof entry.index === 'number' && entry.index > maxIdx) {
+        maxIdx = entry.index;
+      }
+    }
+    if (maxIdx < 0) return;
+    const upcoming = pinsRef.current.slice(maxIdx + 1, maxIdx + 7);
+    const urlsToPrefetch = [];
+    for (const item of upcoming) {
+      const thumb = item?.images?.[0]?.thumbnailUrl;
+      if (thumb && !prefetchedUrlsRef.current.has(thumb)) {
+        prefetchedUrlsRef.current.add(thumb);
+        urlsToPrefetch.push(thumb);
+      }
+    }
+    if (urlsToPrefetch.length > 0) {
+      Image.prefetch(urlsToPrefetch, 'memory-disk').catch(() => {});
+    }
+  }, []);
 
   const handleOpenPin = (pin) => {
     router.push({
@@ -245,7 +273,10 @@ const Home = () => {
         data={pins}
         masonry
         numColumns={2}
+        drawDistance={500}
         keyExtractor={(item) => item.id}
+        viewabilityConfig={viewabilityConfigRef.current}
+        onViewableItemsChanged={handleViewableItemsChanged}
         ListHeaderComponent={renderHeader}
         ListEmptyComponent={renderEmpty}
         ListFooterComponent={renderFooter}

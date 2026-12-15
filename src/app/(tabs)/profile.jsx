@@ -11,6 +11,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
+import { FlashList } from '@shopify/flash-list';
 import { Lucide } from '@react-native-vector-icons/lucide';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
@@ -143,275 +144,262 @@ const Profile = () => {
   const savedPins = savedQuery.data?.data || [];
   const createdPins = createdQuery.data?.data || [];
 
-  const boardRows = [];
-  for (let i = 0; i < boards.length; i += 2) {
-    boardRows.push(boards.slice(i, i + 2));
-  }
+  const activeData =
+    activeSegment === 'boards'
+      ? boards
+      : activeSegment === 'saved'
+        ? savedPins
+        : createdPins;
 
-  const renderTwoColumnPins = (pins) => {
-    const left = [];
-    const right = [];
-    pins.forEach((p, idx) => {
-      if (idx % 2 === 0) left.push(p);
-      else right.push(p);
-    });
-    return (
-      <View style={styles.pinColumns}>
-        <View style={styles.pinCol}>
-          {left.map((pin) => (
-            <PinCard
-              key={pin.id}
-              pin={pin}
-              onPress={(item) =>
-                router.push({ pathname: '/pin/[id]', params: { id: item.id } })
-              }
+  const isRefreshing =
+    boardsQuery.isRefetching ||
+    savedQuery.isRefetching ||
+    createdQuery.isRefetching;
+
+  const renderHeader = () => (
+    <View style={styles.headerWrapper}>
+      {/* Cover & Avatar Container */}
+      <View>
+        <View style={[styles.cover, { height: 140 + top }]}>
+          {user.coverUrl ? (
+            <Image
+              source={{ uri: user.coverUrl }}
+              style={styles.coverImage}
+              contentFit="cover"
+              transition={140}
+              cachePolicy="memory-disk"
             />
-          ))}
+          ) : (
+            <View style={styles.coverPlaceholder} />
+          )}
         </View>
-        <View style={styles.pinCol}>
-          {right.map((pin) => (
-            <PinCard
-              key={pin.id}
-              pin={pin}
-              onPress={(item) =>
-                router.push({ pathname: '/pin/[id]', params: { id: item.id } })
-              }
+
+        <View style={styles.avatar}>
+          {user.avatarUrl ? (
+            <Image
+              source={{ uri: user.avatarUrl }}
+              style={styles.avatarImage}
+              contentFit="cover"
+              transition={140}
+              cachePolicy="memory-disk"
             />
-          ))}
+          ) : (
+            <Lucide name="user-round" size={30} color={COLORS.ink} />
+          )}
         </View>
       </View>
+      {/* End Cover & Avatar Container */}
+
+      {/* Profile Info Container */}
+      <View style={styles.profileInfo}>
+        <Text style={styles.name}>{user.displayName}</Text>
+        <Text style={styles.handle}>@{user.username}</Text>
+        {user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
+
+        <View style={styles.actionButtons}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Edit profile"
+            style={styles.actionPill}
+            onPress={() => router.push('/profile/edit')}
+          >
+            <Lucide name="pencil" size={15} color={COLORS.ink} />
+            <Text style={styles.actionPillText}>Edit profile</Text>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open Creator Studio"
+            style={styles.studioPill}
+            onPress={() => router.push('/creator')}
+          >
+            <Lucide name="sparkles" size={15} color={COLORS.surface} />
+            <Text style={styles.studioPillText}>Creator Studio</Text>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Sign out"
+            style={styles.iconPill}
+            onPress={handleLogout}
+          >
+            <Lucide name="log-out" size={16} color={COLORS.ink} />
+          </Pressable>
+        </View>
+      </View>
+      {/* End Profile Info Container */}
+
+      {/* Segment Bar Container */}
+      <View style={styles.segmentRow}>
+        {SEGMENTS.map((seg) => {
+          const active = activeSegment === seg.key;
+          return (
+            <Pressable
+              key={seg.key}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+              onPress={() => setActiveSegment(seg.key)}
+            >
+              <Text
+                style={[
+                  styles.segmentLabel,
+                  active && styles.segmentLabelActive,
+                ]}
+              >
+                {seg.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {/* End Segment Bar Container */}
+
+      {/* Boards Sub-header */}
+      {activeSegment === 'boards' ? (
+        <View style={styles.boardsHeader}>
+          <Text style={styles.sectionTitle}>
+            {boards.length} {boards.length === 1 ? 'board' : 'boards'}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Create new board"
+            style={styles.newBoardBtn}
+            onPress={() => router.push('/board/create')}
+          >
+            <Lucide name="plus" size={16} color={COLORS.surface} />
+            <Text style={styles.newBoardText}>New board</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {/* End Boards Sub-header */}
+    </View>
+  );
+
+  const renderEmpty = () => {
+    if (activeSegment === 'boards') {
+      if (boardsQuery.isLoading) {
+        return <StatePanel loading title="Loading boards" />;
+      }
+      if (boardsQuery.isError) {
+        return (
+          <StatePanel
+            icon="wifi-off"
+            title="Could not load boards"
+            actionLabel="Retry"
+            onAction={() => boardsQuery.refetch()}
+          />
+        );
+      }
+      return (
+        <StatePanel
+          icon="folder-plus"
+          title="No boards yet"
+          message="Create your first board to organize visual inspiration."
+          actionLabel="Create board"
+          onAction={() => router.push('/board/create')}
+        />
+      );
+    }
+
+    if (activeSegment === 'saved') {
+      if (savedQuery.isLoading) {
+        return <StatePanel loading title="Loading saved pins" />;
+      }
+      if (savedQuery.isError) {
+        return (
+          <StatePanel
+            icon="wifi-off"
+            title="Could not load saved pins"
+            actionLabel="Retry"
+            onAction={() => savedQuery.refetch()}
+          />
+        );
+      }
+      return (
+        <StatePanel
+          icon="bookmark"
+          title="No saved pins yet"
+          message="Explore the Home feed and save photographs you love."
+          actionLabel="Explore Home"
+          onAction={() => router.push('/')}
+        />
+      );
+    }
+
+    if (createdQuery.isLoading) {
+      return <StatePanel loading title="Loading your posts" />;
+    }
+    if (createdQuery.isError) {
+      return (
+        <StatePanel
+          icon="wifi-off"
+          title="Could not load your posts"
+          actionLabel="Retry"
+          onAction={() => createdQuery.refetch()}
+        />
+      );
+    }
+    return (
+      <StatePanel
+        icon="camera"
+        title="No published photographs yet"
+        message="Share your first original photograph on Folio."
+        actionLabel="Create post"
+        onAction={() => router.push('/(tabs)/add')}
+      />
     );
   };
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
-      <ScrollView
+      {/* Virtualized Profile Collection */}
+      <FlashList
+        key={activeSegment}
+        data={activeData}
+        masonry={activeSegment !== 'boards'}
+        numColumns={2}
+        drawDistance={500}
+        keyExtractor={(item) => item.id}
+        ListHeaderComponent={renderHeader}
+        ListEmptyComponent={renderEmpty}
+        contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
         refreshControl={
           <RefreshControl
-            refreshing={
-              boardsQuery.isRefetching ||
-              savedQuery.isRefetching ||
-              createdQuery.isRefetching
-            }
+            refreshing={isRefreshing}
             onRefresh={handleRefresh}
             tintColor={COLORS.ink}
           />
         }
-      >
-        {/* Cover & Avatar Container */}
-        <View>
-          <View style={[styles.cover, { height: 140 + top }]}>
-            {user.coverUrl ? (
-              <Image
-                source={{ uri: user.coverUrl }}
-                style={styles.coverImage}
-                contentFit="cover"
-                transition={150}
-                cachePolicy="memory-disk"
-              />
-            ) : (
-              <View style={styles.coverPlaceholder} />
-            )}
-          </View>
-
-          <View style={styles.avatar}>
-            {user.avatarUrl ? (
-              <Image
-                source={{ uri: user.avatarUrl }}
-                style={styles.avatarImage}
-                contentFit="cover"
-                transition={150}
-                cachePolicy="memory-disk"
-              />
-            ) : (
-              <Lucide name="user-round" size={30} color={COLORS.ink} />
-            )}
-          </View>
-        </View>
-        {/* End Cover & Avatar Container */}
-
-        {/* Profile Info Container */}
-        <View style={styles.profileInfo}>
-          <Text style={styles.name}>{user.displayName}</Text>
-          <Text style={styles.handle}>@{user.username}</Text>
-          {user.bio ? <Text style={styles.bio}>{user.bio}</Text> : null}
-
-          <View style={styles.actionButtons}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Edit profile"
-              style={styles.actionPill}
-              onPress={() => router.push('/profile/edit')}
-            >
-              <Lucide name="pencil" size={15} color={COLORS.ink} />
-              <Text style={styles.actionPillText}>Edit profile</Text>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Open Creator Studio"
-              style={styles.studioPill}
-              onPress={() => router.push('/creator')}
-            >
-              <Lucide name="sparkles" size={15} color={COLORS.surface} />
-              <Text style={styles.studioPillText}>Creator Studio</Text>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Sign out"
-              style={styles.iconPill}
-              onPress={handleLogout}
-            >
-              <Lucide name="log-out" size={16} color={COLORS.ink} />
-            </Pressable>
-          </View>
-        </View>
-        {/* End Profile Info Container */}
-
-        {/* Segment Bar Container */}
-        <View style={styles.segmentRow}>
-          {SEGMENTS.map((seg) => {
-            const active = activeSegment === seg.key;
-            return (
-              <Pressable
-                key={seg.key}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                style={[styles.segmentBtn, active && styles.segmentBtnActive]}
-                onPress={() => setActiveSegment(seg.key)}
-              >
-                <Text
-                  style={[
-                    styles.segmentLabel,
-                    active && styles.segmentLabelActive,
-                  ]}
-                >
-                  {seg.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        {/* End Segment Bar Container */}
-
-        {/* Segment Content Container */}
-        <View style={styles.sectionBody}>
-          {activeSegment === 'boards' ? (
-            <>
-              <View style={styles.boardsHeader}>
-                <Text style={styles.sectionTitle}>
-                  {boards.length} {boards.length === 1 ? 'board' : 'boards'}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Create new board"
-                  style={styles.newBoardBtn}
-                  onPress={() => router.push('/board/create')}
-                >
-                  <Lucide name="plus" size={16} color={COLORS.surface} />
-                  <Text style={styles.newBoardText}>New board</Text>
-                </Pressable>
+        renderItem={({ item, index }) => (
+          <View
+            style={
+              index % 2 === 0 ? styles.leftColumnItem : styles.rightColumnItem
+            }
+          >
+            {activeSegment === 'boards' ? (
+              <View style={styles.boardItemWrap}>
+                <BoardCard
+                  board={item}
+                  showPrivacyLock
+                  onPress={(b) =>
+                    router.push({ pathname: '/board/[id]', params: { id: b.id } })
+                  }
+                />
               </View>
-
-              {boardsQuery.isLoading ? (
-                <StatePanel compact loading title="Loading boards" />
-              ) : boardsQuery.isError ? (
-                <StatePanel
-                  compact
-                  icon="wifi-off"
-                  title="Could not load boards"
-                  actionLabel="Retry"
-                  onAction={() => boardsQuery.refetch()}
-                />
-              ) : boards.length === 0 ? (
-                <StatePanel
-                  compact
-                  icon="folder-plus"
-                  title="No boards yet"
-                  message="Create your first board to organize visual inspiration."
-                  actionLabel="Create board"
-                  onAction={() => router.push('/board/create')}
-                />
-              ) : (
-                <View style={styles.boardGrid}>
-                  {boardRows.map((row, idx) => (
-                    <View key={idx} style={styles.boardRow}>
-                      {row.map((board) => (
-                        <BoardCard
-                          key={board.id}
-                          board={board}
-                          showPrivacyLock
-                          onPress={(b) =>
-                            router.push({
-                              pathname: '/board/[id]',
-                              params: { id: b.id },
-                            })
-                          }
-                        />
-                      ))}
-                      {row.length === 1 ? <View style={styles.emptySlot} /> : null}
-                    </View>
-                  ))}
-                </View>
-              )}
-            </>
-          ) : null}
-
-          {activeSegment === 'saved' ? (
-            savedQuery.isLoading ? (
-              <StatePanel compact loading title="Loading saved pins" />
-            ) : savedQuery.isError ? (
-              <StatePanel
-                compact
-                icon="wifi-off"
-                title="Could not load saved pins"
-                actionLabel="Retry"
-                onAction={() => savedQuery.refetch()}
-              />
-            ) : savedPins.length === 0 ? (
-              <StatePanel
-                compact
-                icon="bookmark"
-                title="No saved pins yet"
-                message="Explore the Home feed and save photographs you love."
-                actionLabel="Explore Home"
-                onAction={() => router.push('/')}
-              />
             ) : (
-              renderTwoColumnPins(savedPins)
-            )
-          ) : null}
-
-          {activeSegment === 'created' ? (
-            createdQuery.isLoading ? (
-              <StatePanel compact loading title="Loading your posts" />
-            ) : createdQuery.isError ? (
-              <StatePanel
-                compact
-                icon="wifi-off"
-                title="Could not load your posts"
-                actionLabel="Retry"
-                onAction={() => createdQuery.refetch()}
+              <PinCard
+                pin={item}
+                onPress={(pin) =>
+                  router.push({ pathname: '/pin/[id]', params: { id: pin.id } })
+                }
               />
-            ) : createdPins.length === 0 ? (
-              <StatePanel
-                compact
-                icon="camera"
-                title="No published photographs yet"
-                message="Share your first original photograph on Folio."
-                actionLabel="Create post"
-                onAction={() => router.push('/(tabs)/add')}
-              />
-            ) : (
-              renderTwoColumnPins(createdPins)
-            )
-          ) : null}
-        </View>
-        {/* End Segment Content Container */}
-      </ScrollView>
+            )}
+          </View>
+        )}
+      />
+      {/* End Virtualized Profile Collection */}
     </SafeAreaView>
   );
 };
@@ -459,8 +447,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.ink,
   },
-  scrollContent: {
+  listContent: {
     paddingBottom: SPACING.xxl,
+  },
+  headerWrapper: {
+    marginBottom: SPACING.md,
   },
   cover: {
     width: '100%',
@@ -584,15 +575,12 @@ const styles = StyleSheet.create({
   segmentLabelActive: {
     color: COLORS.surface,
   },
-  sectionBody: {
-    marginHorizontal: SPACING.lg,
-    marginTop: SPACING.md,
-    gap: SPACING.md,
-  },
   boardsHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginHorizontal: SPACING.lg,
+    marginTop: SPACING.md,
   },
   sectionTitle: {
     fontFamily: FONTS.bold,
@@ -613,22 +601,16 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.surface,
   },
-  boardGrid: {
-    gap: SPACING.md,
+  leftColumnItem: {
+    paddingLeft: SPACING.lg,
+    paddingRight: SPACING.xs,
   },
-  boardRow: {
-    flexDirection: 'row',
-    gap: SPACING.md,
+  rightColumnItem: {
+    paddingLeft: SPACING.xs,
+    paddingRight: SPACING.lg,
   },
-  emptySlot: {
-    flex: 1,
-  },
-  pinColumns: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
-  },
-  pinCol: {
-    flex: 1,
+  boardItemWrap: {
+    marginBottom: SPACING.md,
   },
 });
 

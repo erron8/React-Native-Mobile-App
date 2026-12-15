@@ -1,6 +1,7 @@
-import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { FlashList } from '@shopify/flash-list';
 import { Lucide } from '@react-native-vector-icons/lucide';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
@@ -59,13 +60,6 @@ const BoardDetailScreen = () => {
     );
   };
 
-  const left = [];
-  const right = [];
-  pins.forEach((p, idx) => {
-    if (idx % 2 === 0) left.push(p);
-    else right.push(p);
-  });
-
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
       {/* Stack Header */}
@@ -116,8 +110,14 @@ const BoardDetailScreen = () => {
           />
         </View>
       ) : (
-        <ScrollView
-          contentContainerStyle={styles.content}
+        /* Virtualized Board Pins Masonry */
+        <FlashList
+          data={pins}
+          masonry
+          numColumns={2}
+          drawDistance={500}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
@@ -126,91 +126,64 @@ const BoardDetailScreen = () => {
               tintColor={COLORS.ink}
             />
           }
-        >
-          {/* Board Header Info */}
-          <View style={styles.meta}>
-            <View style={styles.badgeRow}>
-              <View style={styles.badge}>
-                <Lucide
-                  name={board.isPrivate ? 'lock' : 'globe'}
-                  size={13}
-                  color={COLORS.ink}
-                />
-                <Text style={styles.badgeText}>
-                  {board.isPrivate ? 'Private board' : 'Public board'}
+          ListHeaderComponent={
+            <View style={styles.meta}>
+              <View style={styles.badgeRow}>
+                <View style={styles.badge}>
+                  <Lucide
+                    name={board.isPrivate ? 'lock' : 'globe'}
+                    size={13}
+                    color={COLORS.ink}
+                  />
+                  <Text style={styles.badgeText}>
+                    {board.isPrivate ? 'Private board' : 'Public board'}
+                  </Text>
+                </View>
+                <Text style={styles.countText}>
+                  {board.pinCount} {board.pinCount === 1 ? 'pin' : 'pins'}
                 </Text>
               </View>
-              <Text style={styles.countText}>
-                {board.pinCount} {board.pinCount === 1 ? 'pin' : 'pins'}
-              </Text>
+
+              {board.description ? (
+                <Text style={styles.description}>{board.description}</Text>
+              ) : null}
             </View>
-
-            {board.description ? (
-              <Text style={styles.description}>{board.description}</Text>
-            ) : null}
-          </View>
-          {/* End Board Header Info */}
-
-          {/* Board Pins Grid */}
-          {pins.length === 0 ? (
+          }
+          ListEmptyComponent={
             <StatePanel
-              compact
               icon="bookmark"
               title="This board is empty"
               message="Save photographs from Home or Search to build this collection."
               actionLabel="Explore Home"
               onAction={() => router.push('/')}
             />
-          ) : (
-            <View style={styles.pinColumns}>
-              <View style={styles.pinCol}>
-                {left.map((pin) => (
-                  <View key={pin.id} style={styles.pinWrapper}>
-                    <PinCard
-                      pin={pin}
-                      onPress={(p) =>
-                        router.push({ pathname: '/pin/[id]', params: { id: p.id } })
-                      }
-                    />
-                    {isOwner ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove ${pin.title} from board`}
-                        style={styles.removeBtn}
-                        onPress={() => handleRemovePin(pin)}
-                      >
-                        <Text style={styles.removeBtnText}>Remove</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                ))}
-              </View>
-              <View style={styles.pinCol}>
-                {right.map((pin) => (
-                  <View key={pin.id} style={styles.pinWrapper}>
-                    <PinCard
-                      pin={pin}
-                      onPress={(p) =>
-                        router.push({ pathname: '/pin/[id]', params: { id: p.id } })
-                      }
-                    />
-                    {isOwner ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove ${pin.title} from board`}
-                        style={styles.removeBtn}
-                        onPress={() => handleRemovePin(pin)}
-                      >
-                        <Text style={styles.removeBtnText}>Remove</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                ))}
-              </View>
+          }
+          renderItem={({ item, index }) => (
+            <View
+              style={
+                index % 2 === 0 ? styles.leftColumnItem : styles.rightColumnItem
+              }
+            >
+              <PinCard
+                pin={item}
+                onPress={(p) =>
+                  router.push({ pathname: '/pin/[id]', params: { id: p.id } })
+                }
+              />
+              {isOwner ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${item.title} from board`}
+                  style={styles.removeBtn}
+                  onPress={() => handleRemovePin(item)}
+                >
+                  <Text style={styles.removeBtnText}>Remove</Text>
+                </Pressable>
+              ) : null}
             </View>
           )}
-          {/* End Board Pins Grid */}
-        </ScrollView>
+        />
+        /* End Virtualized Board Pins Masonry */
       )}
     </SafeAreaView>
   );
@@ -234,11 +207,11 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: COLORS.ink,
   },
-  content: {
-    padding: SPACING.lg,
-    gap: SPACING.lg,
+  listContent: {
+    paddingBottom: SPACING.xxl,
   },
   meta: {
+    padding: SPACING.lg,
     gap: SPACING.sm,
   },
   badgeRow: {
@@ -271,15 +244,13 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     color: COLORS.muted,
   },
-  pinColumns: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
+  leftColumnItem: {
+    paddingLeft: SPACING.lg,
+    paddingRight: SPACING.xs,
   },
-  pinCol: {
-    flex: 1,
-  },
-  pinWrapper: {
-    marginBottom: SPACING.xs,
+  rightColumnItem: {
+    paddingLeft: SPACING.xs,
+    paddingRight: SPACING.lg,
   },
   removeBtn: {
     marginTop: -SPACING.sm,

@@ -267,8 +267,10 @@ const Notifications = () => {
                         ) : item.actor?.avatarUrl ? (
                           <Image
                             source={{ uri: item.actor.avatarUrl }}
+                            recyclingKey={`actor-${item.id}`}
                             style={styles.avatarImg}
                             contentFit="cover"
+                            cachePolicy="memory-disk"
                           />
                         ) : (
                           <Lucide name="user-round" size={20} color={COLORS.muted} />
@@ -298,8 +300,10 @@ const Notifications = () => {
                       {item.pinThumbnailUrl ? (
                         <Image
                           source={{ uri: item.pinThumbnailUrl }}
+                          recyclingKey={`thumb-${item.id}`}
                           style={styles.thumbnail}
                           contentFit="cover"
+                          cachePolicy="memory-disk"
                         />
                       ) : null}
                     </View>

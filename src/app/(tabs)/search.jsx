@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Image as RNImage,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -11,6 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Image } from 'expo-image';
 import { FlashList } from '@shopify/flash-list';
 import { Lucide } from '@react-native-vector-icons/lucide';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -24,17 +24,17 @@ const FEATURED_TOPICS = [
   {
     title: 'Night Photography',
     slug: 'night-photography',
-    image: require('../../../assets/search/night-photography.jpg'),
+    image: require('../../../assets/search/optimized/night-photography.webp'),
   },
   {
     title: 'Studio Objects',
     slug: 'studio-objects',
-    image: require('../../../assets/search/studio-objects.jpg'),
+    image: require('../../../assets/search/optimized/studio-objects.webp'),
   },
   {
     title: 'Everyday Style',
     slug: 'everyday-style',
-    image: require('../../../assets/search/everyday-style.jpg'),
+    image: require('../../../assets/search/optimized/everyday-style.webp'),
   },
 ];
 
@@ -47,7 +47,12 @@ const TopicCard = ({ title, image, onPress }) => {
       onPress={onPress}
     >
       {/* Topic Image */}
-      <RNImage source={image} style={styles.topicImage} resizeMode="cover" />
+      <Image
+        source={image}
+        style={styles.topicImage}
+        contentFit="cover"
+        cachePolicy="memory-disk"
+      />
       <View style={[styles.topicImage, styles.topicShade]} />
       {/* End Topic Image */}
 
@@ -66,6 +71,9 @@ const Search = () => {
   const [queryText, setQueryText] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState(null);
+  const prefetchedUrlsRef = useRef(new Set());
+  const resultsRef = useRef([]);
+  const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 20 });
 
   useEffect(() => {
     if (params.q && typeof params.q === 'string') {
@@ -123,8 +131,32 @@ const Search = () => {
         }
       }
     }
+    resultsRef.current = list;
     return list;
   }, [searchQuery.data]);
+
+  const handleViewableItemsChanged = useCallback(({ viewableItems }) => {
+    if (!viewableItems || viewableItems.length === 0) return;
+    let maxIdx = -1;
+    for (const entry of viewableItems) {
+      if (typeof entry.index === 'number' && entry.index > maxIdx) {
+        maxIdx = entry.index;
+      }
+    }
+    if (maxIdx < 0) return;
+    const upcoming = resultsRef.current.slice(maxIdx + 1, maxIdx + 7);
+    const urls = [];
+    for (const item of upcoming) {
+      const thumb = item?.images?.[0]?.thumbnailUrl;
+      if (thumb && !prefetchedUrlsRef.current.has(thumb)) {
+        prefetchedUrlsRef.current.add(thumb);
+        urls.push(thumb);
+      }
+    }
+    if (urls.length > 0) {
+      Image.prefetch(urls, 'memory-disk').catch(() => {});
+    }
+  }, []);
 
   const handleSelectTopic = (topic) => {
     const matchedCategory = categories.find((c) => c.slug === topic.slug);
@@ -274,7 +306,10 @@ const Search = () => {
         data={results}
         masonry
         numColumns={2}
+        drawDistance={500}
         keyExtractor={(item) => item.id}
+        viewabilityConfig={viewabilityConfigRef.current}
+        onViewableItemsChanged={handleViewableItemsChanged}
         ListHeaderComponent={renderHeader}
         ListEmptyComponent={renderEmpty}
         ListFooterComponent={

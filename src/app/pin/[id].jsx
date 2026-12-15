@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -6,7 +6,6 @@ import {
   Linking,
   Modal,
   Pressable,
-  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -16,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
+import { FlashList } from '@shopify/flash-list';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
@@ -484,40 +484,230 @@ const PinDetail = () => {
   const relatedPins = relatedQuery.data?.data?.related || [];
   const discoverPins = relatedQuery.data?.data?.discover || [];
 
-  const renderTwoColGrid = (items) => {
-    const left = [];
-    const right = [];
-    items.forEach((item, idx) => {
-      if (idx % 2 === 0) left.push(item);
-      else right.push(item);
-    });
-    return (
-      <View style={styles.relatedGrid}>
-        <View style={styles.relatedCol}>
-          {left.map((item) => (
-            <PinCard
-              key={item.id}
-              pin={item}
-              onPress={(p) =>
-                router.push({ pathname: '/pin/[id]', params: { id: p.id } })
-              }
-            />
-          ))}
+  const suggestionItems = useMemo(() => {
+    const combined = [];
+    const seen = new Set();
+    for (const item of relatedPins) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        combined.push(item);
+      }
+    }
+    for (const item of discoverPins) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        combined.push(item);
+      }
+    }
+    return combined;
+  }, [relatedPins, discoverPins]);
+
+  const detailHeaderLabel =
+    relatedPins.length > 0
+      ? 'More to explore'
+      : discoverPins.length > 0
+        ? 'More to discover'
+        : null;
+
+  const detailImageUri =
+    primaryImage?.mediumUrl || primaryImage?.url || null;
+  const detailPlaceholderUri =
+    primaryImage?.thumbnailUrl || primaryImage?.tinyPreview || null;
+
+  const renderDetailHeader = () => (
+    <View style={styles.detailHeader}>
+      {/* Main 5:8 Cover Photo Container */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Open full uncropped photo of ${pin.title}`}
+        style={styles.photoContainer}
+        onPress={() => setFullscreenVisible(true)}
+      >
+        {detailImageUri ? (
+          <Image
+            source={{ uri: detailImageUri }}
+            placeholder={
+              detailPlaceholderUri ? { uri: detailPlaceholderUri } : undefined
+            }
+            placeholderContentFit="cover"
+            recyclingKey={pin.id}
+            style={styles.photo}
+            contentFit="cover"
+            transition={150}
+            cachePolicy="memory-disk"
+            priority="high"
+            onLoad={() => setImageReady(true)}
+          />
+        ) : null}
+        <View style={styles.expandBadge}>
+          <Lucide name="maximize-2" size={16} color={COLORS.surface} />
         </View>
-        <View style={styles.relatedCol}>
-          {right.map((item) => (
-            <PinCard
-              key={item.id}
-              pin={item}
-              onPress={(p) =>
-                router.push({ pathname: '/pin/[id]', params: { id: p.id } })
-              }
+      </Pressable>
+      {/* End Main 5:8 Cover Photo Container */}
+
+      {/* Action Row Container */}
+      <View style={styles.actionRow}>
+        <View style={styles.actionGroupLeft}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              pin.liked
+                ? `Unlike, ${pin.likeCount} likes`
+                : `Like, ${pin.likeCount} likes`
+            }
+            disabled={likeBusy}
+            style={styles.iconAction}
+            onPress={handleToggleLike}
+          >
+            <Lucide
+              name="heart"
+              size={22}
+              color={pin.liked ? COLORS.reaction : COLORS.ink}
             />
-          ))}
+            <Text
+              style={[
+                styles.likeCount,
+                pin.liked && styles.likeCountActive,
+              ]}
+            >
+              {pin.likeCount}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Share pin"
+            style={styles.iconButton}
+            onPress={handleShare}
+          >
+            <Lucide name="share-2" size={20} color={COLORS.ink} />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="More options"
+            style={styles.iconButton}
+            onPress={() => setOptionsVisible(true)}
+          >
+            <Lucide name="ellipsis" size={20} color={COLORS.ink} />
+          </Pressable>
         </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            isSaved ? 'Manage saved boards' : 'Save pin to a board'
+          }
+          style={[styles.saveButton, isSaved && styles.savedButton]}
+          onPress={handleOpenSave}
+        >
+          <Text
+            style={[
+              styles.saveButtonText,
+              isSaved && styles.savedButtonText,
+            ]}
+          >
+            {isSaved ? 'Saved' : 'Save'}
+          </Text>
+        </Pressable>
       </View>
-    );
-  };
+      {/* End Action Row Container */}
+
+      {/* Creator Row Container */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`View creator ${pin.creator.displayName}`}
+        style={styles.creatorRow}
+        onPress={() => {
+          if (isOwner) {
+            router.push('/(tabs)/profile');
+          } else {
+            router.push({
+              pathname: '/user/[id]',
+              params: { id: pin.creator.id },
+            });
+          }
+        }}
+      >
+        <View style={styles.creatorAvatar}>
+          {pin.creator.avatarUrl ? (
+            <Image
+              source={{ uri: pin.creator.avatarUrl }}
+              style={styles.creatorAvatarImg}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+            />
+          ) : (
+            <Lucide name="user-round" size={18} color={COLORS.ink} />
+          )}
+        </View>
+        <View style={styles.creatorInfo}>
+          <Text style={styles.creatorName}>{pin.creator.displayName}</Text>
+          <Text style={styles.creatorHandle}>@{pin.creator.username}</Text>
+        </View>
+        <Lucide name="chevron-right" size={18} color={COLORS.muted} />
+      </Pressable>
+      {/* End Creator Row Container */}
+
+      {/* Pin Info Container */}
+      <View style={styles.pinInfo}>
+        <View style={styles.metaHeader}>
+          <View style={styles.categoryPill}>
+            <Text style={styles.categoryPillText}>{pin.category.name}</Text>
+          </View>
+          {pin.allowDownload ? (
+            <View style={styles.downloadBadge}>
+              <Lucide name="download" size={13} color={COLORS.muted} />
+              <Text style={styles.downloadBadgeText}>Downloadable</Text>
+            </View>
+          ) : null}
+        </View>
+
+        {pin.description ? (
+          <Text style={styles.description}>{pin.description}</Text>
+        ) : null}
+
+        {pin.tags?.length > 0 ? (
+          <View style={styles.tagsRow}>
+            {pin.tags.map((tag) => (
+              <Pressable
+                key={tag}
+                accessibilityRole="button"
+                style={styles.tagChip}
+                onPress={() =>
+                  router.push({
+                    pathname: '/(tabs)/search',
+                    params: { q: tag },
+                  })
+                }
+              >
+                <Text style={styles.tagText}>#{tag}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+      </View>
+      {/* End Pin Info Container */}
+
+      {/* Related Section Heading */}
+      <View style={styles.relatedSection}>
+        {relatedQuery.isLoading ? (
+          <ActivityIndicator color={COLORS.ink} style={styles.relatedLoader} />
+        ) : relatedQuery.isError ? (
+          <StatePanel
+            compact
+            icon="refresh-cw"
+            title="Could not load related ideas"
+            actionLabel="Retry"
+            onAction={() => relatedQuery.refetch()}
+          />
+        ) : detailHeaderLabel ? (
+          <Text style={styles.sectionTitle}>{detailHeaderLabel}</Text>
+        ) : null}
+      </View>
+      {/* End Related Section Heading */}
+    </View>
+  );
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
@@ -567,7 +757,13 @@ const PinDetail = () => {
           />
         </View>
       ) : (
-        <ScrollView
+        <FlashList
+          data={suggestionItems}
+          masonry
+          numColumns={2}
+          drawDistance={450}
+          keyExtractor={(item) => item.id}
+          ListHeaderComponent={renderDetailHeader}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           scrollEventThrottle={120}
@@ -575,203 +771,21 @@ const PinDetail = () => {
             const offsetY = e.nativeEvent.contentOffset.y;
             setPhotoVisibleEnough(offsetY < 260);
           }}
-        >
-          {/* Main 5:8 Cover Photo Container */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Open full uncropped photo of ${pin.title}`}
-            style={styles.photoContainer}
-            onPress={() => setFullscreenVisible(true)}
-          >
-            {primaryImage?.url ? (
-              <Image
-                source={{ uri: primaryImage.url }}
-                style={styles.photo}
-                contentFit="cover"
-                transition={150}
-                cachePolicy="memory-disk"
-                onLoad={() => setImageReady(true)}
-              />
-            ) : null}
-            <View style={styles.expandBadge}>
-              <Lucide name="maximize-2" size={16} color={COLORS.surface} />
-            </View>
-          </Pressable>
-          {/* End Main 5:8 Cover Photo Container */}
-
-          {/* Action Row Container */}
-          <View style={styles.actionRow}>
-            <View style={styles.actionGroupLeft}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  pin.liked
-                    ? `Unlike, ${pin.likeCount} likes`
-                    : `Like, ${pin.likeCount} likes`
-                }
-                disabled={likeBusy}
-                style={styles.iconAction}
-                onPress={handleToggleLike}
-              >
-                <Lucide
-                  name="heart"
-                  size={22}
-                  color={pin.liked ? COLORS.reaction : COLORS.ink}
-                />
-                <Text
-                  style={[
-                    styles.likeCount,
-                    pin.liked && styles.likeCountActive,
-                  ]}
-                >
-                  {pin.likeCount}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Share pin"
-                style={styles.iconButton}
-                onPress={handleShare}
-              >
-                <Lucide name="share-2" size={20} color={COLORS.ink} />
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="More options"
-                style={styles.iconButton}
-                onPress={() => setOptionsVisible(true)}
-              >
-                <Lucide name="ellipsis" size={20} color={COLORS.ink} />
-              </Pressable>
-            </View>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={isSaved ? 'Manage saved boards' : 'Save pin to a board'}
-              style={[styles.saveButton, isSaved && styles.savedButton]}
-              onPress={handleOpenSave}
-            >
-              <Text
-                style={[
-                  styles.saveButtonText,
-                  isSaved && styles.savedButtonText,
-                ]}
-              >
-                {isSaved ? 'Saved' : 'Save'}
-              </Text>
-            </Pressable>
-          </View>
-          {/* End Action Row Container */}
-
-          {/* Creator Row Container */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`View creator ${pin.creator.displayName}`}
-            style={styles.creatorRow}
-            onPress={() => {
-              if (isOwner) {
-                router.push('/(tabs)/profile');
-              } else {
-                router.push({
-                  pathname: '/user/[id]',
-                  params: { id: pin.creator.id },
-                });
+          renderItem={({ item, index }) => (
+            <View
+              style={
+                index % 2 === 0 ? styles.leftColumnItem : styles.rightColumnItem
               }
-            }}
-          >
-            <View style={styles.creatorAvatar}>
-              {pin.creator.avatarUrl ? (
-                <Image
-                  source={{ uri: pin.creator.avatarUrl }}
-                  style={styles.creatorAvatarImg}
-                  contentFit="cover"
-                />
-              ) : (
-                <Lucide name="user-round" size={18} color={COLORS.ink} />
-              )}
-            </View>
-            <View style={styles.creatorInfo}>
-              <Text style={styles.creatorName}>{pin.creator.displayName}</Text>
-              <Text style={styles.creatorHandle}>@{pin.creator.username}</Text>
-            </View>
-            <Lucide name="chevron-right" size={18} color={COLORS.muted} />
-          </Pressable>
-          {/* End Creator Row Container */}
-
-          {/* Pin Info Container */}
-          <View style={styles.pinInfo}>
-            <View style={styles.metaHeader}>
-              <View style={styles.categoryPill}>
-                <Text style={styles.categoryPillText}>{pin.category.name}</Text>
-              </View>
-              {pin.allowDownload ? (
-                <View style={styles.downloadBadge}>
-                  <Lucide name="download" size={13} color={COLORS.muted} />
-                  <Text style={styles.downloadBadgeText}>Downloadable</Text>
-                </View>
-              ) : null}
-            </View>
-
-            {pin.description ? (
-              <Text style={styles.description}>{pin.description}</Text>
-            ) : null}
-
-            {pin.tags?.length > 0 ? (
-              <View style={styles.tagsRow}>
-                {pin.tags.map((tag) => (
-                  <Pressable
-                    key={tag}
-                    accessibilityRole="button"
-                    style={styles.tagChip}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/(tabs)/search',
-                        params: { q: tag },
-                      })
-                    }
-                  >
-                    <Text style={styles.tagText}>#{tag}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
-          </View>
-          {/* End Pin Info Container */}
-
-          {/* Related Posts Container */}
-          <View style={styles.relatedSection}>
-            {relatedQuery.isLoading ? (
-              <ActivityIndicator color={COLORS.ink} style={styles.relatedLoader} />
-            ) : relatedQuery.isError ? (
-              <StatePanel
-                compact
-                icon="refresh-cw"
-                title="Could not load related ideas"
-                actionLabel="Retry"
-                onAction={() => relatedQuery.refetch()}
+            >
+              <PinCard
+                pin={item}
+                onPress={(p) =>
+                  router.push({ pathname: '/pin/[id]', params: { id: p.id } })
+                }
               />
-            ) : (
-              <>
-                {relatedPins.length > 0 ? (
-                  <View style={styles.relatedBlock}>
-                    <Text style={styles.sectionTitle}>More to explore</Text>
-                    {renderTwoColGrid(relatedPins)}
-                  </View>
-                ) : null}
-
-                {discoverPins.length > 0 ? (
-                  <View style={styles.relatedBlock}>
-                    <Text style={styles.sectionTitle}>More to discover</Text>
-                    {renderTwoColGrid(discoverPins)}
-                  </View>
-                ) : null}
-              </>
-            )}
-          </View>
-          {/* End Related Posts Container */}
-        </ScrollView>
+            </View>
+          )}
+        />
       )}
 
       {/* Feedback Toast */}
@@ -828,6 +842,7 @@ const PinDetail = () => {
       <FullscreenPhotoModal
         visible={fullscreenVisible}
         imageUrl={primaryImage?.url}
+        previewUrl={primaryImage?.mediumUrl || primaryImage?.thumbnailUrl}
         title={pin?.title}
         onClose={() => setFullscreenVisible(false)}
       />
@@ -1025,9 +1040,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   scrollContent: {
-    padding: SPACING.lg,
     paddingBottom: 90,
+  },
+  detailHeader: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.lg,
+    paddingBottom: SPACING.md,
     gap: SPACING.md,
+  },
+  leftColumnItem: {
+    paddingLeft: SPACING.lg,
+    paddingRight: SPACING.xs,
+  },
+  rightColumnItem: {
+    paddingLeft: SPACING.xs,
+    paddingRight: SPACING.lg,
   },
   photoContainer: {
     width: '100%',

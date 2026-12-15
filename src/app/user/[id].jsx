@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
+import { FlashList } from '@shopify/flash-list';
 import { Lucide } from '@react-native-vector-icons/lucide';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
@@ -46,15 +47,7 @@ const PublicCreatorScreen = () => {
   const creator = userQuery.data?.data || null;
   const pins = pinsQuery.data?.data || [];
   const boards = boardsQuery.data?.data || [];
-
-  const left = [];
-  const right = [];
-  pins.forEach((p, i) => (i % 2 === 0 ? left.push(p) : right.push(p)));
-
-  const boardRows = [];
-  for (let i = 0; i < boards.length; i += 2) {
-    boardRows.push(boards.slice(i, i + 2));
-  }
+  const activeData = segment === 'created' ? pins : boards;
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
@@ -75,125 +68,127 @@ const PublicCreatorScreen = () => {
           />
         </View>
       ) : (
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-          {/* Public Cover & Avatar */}
-          <View>
-            <View style={styles.cover}>
-              {creator.coverUrl ? (
-                <Image
-                  source={{ uri: creator.coverUrl }}
-                  style={styles.fullImg}
-                  contentFit="cover"
-                />
-              ) : (
-                <View style={styles.coverPlaceholder} />
-              )}
-            </View>
-            <View style={styles.avatar}>
-              {creator.avatarUrl ? (
-                <Image
-                  source={{ uri: creator.avatarUrl }}
-                  style={styles.fullImg}
-                  contentFit="cover"
-                />
-              ) : (
-                <Lucide name="user-round" size={30} color={COLORS.ink} />
-              )}
-            </View>
-          </View>
-          {/* End Public Cover & Avatar */}
-
-          {/* Creator Identity */}
-          <View style={styles.info}>
-            <Text style={styles.name}>{creator.displayName}</Text>
-            <Text style={styles.handle}>@{creator.username}</Text>
-            {creator.bio ? <Text style={styles.bio}>{creator.bio}</Text> : null}
-          </View>
-          {/* End Creator Identity */}
-
-          {/* Public Segments */}
-          <View style={styles.segmentRow}>
-            <Pressable
-              style={[styles.segBtn, segment === 'created' && styles.segBtnActive]}
-              onPress={() => setSegment('created')}
-            >
-              <Text
-                style={[styles.segText, segment === 'created' && styles.segTextActive]}
-              >
-                Created
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[styles.segBtn, segment === 'boards' && styles.segBtnActive]}
-              onPress={() => setSegment('boards')}
-            >
-              <Text
-                style={[styles.segText, segment === 'boards' && styles.segTextActive]}
-              >
-                Public boards
-              </Text>
-            </Pressable>
-          </View>
-          {/* End Public Segments */}
-
-          {/* Public Content */}
-          <View style={styles.body}>
-            {segment === 'created' ? (
-              pinsQuery.isLoading ? (
-                <StatePanel compact loading title="Loading photographs" />
-              ) : pins.length === 0 ? (
-                <StatePanel compact icon="image" title="No published pins yet" />
-              ) : (
-                <View style={styles.pinColumns}>
-                  <View style={styles.pinCol}>
-                    {left.map((pin) => (
-                      <PinCard
-                        key={pin.id}
-                        pin={pin}
-                        onPress={(p) =>
-                          router.push({ pathname: '/pin/[id]', params: { id: p.id } })
-                        }
-                      />
-                    ))}
-                  </View>
-                  <View style={styles.pinCol}>
-                    {right.map((pin) => (
-                      <PinCard
-                        key={pin.id}
-                        pin={pin}
-                        onPress={(p) =>
-                          router.push({ pathname: '/pin/[id]', params: { id: p.id } })
-                        }
-                      />
-                    ))}
-                  </View>
+        /* Virtualized Public Creator Feed */
+        <FlashList
+          key={segment}
+          data={activeData}
+          masonry={segment === 'created'}
+          numColumns={2}
+          drawDistance={500}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          ListHeaderComponent={
+            <View style={styles.headerBlock}>
+              {/* Public Cover & Avatar */}
+              <View>
+                <View style={styles.cover}>
+                  {creator.coverUrl ? (
+                    <Image
+                      source={{ uri: creator.coverUrl }}
+                      style={styles.fullImg}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
+                    />
+                  ) : (
+                    <View style={styles.coverPlaceholder} />
+                  )}
                 </View>
+                <View style={styles.avatar}>
+                  {creator.avatarUrl ? (
+                    <Image
+                      source={{ uri: creator.avatarUrl }}
+                      style={styles.fullImg}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
+                    />
+                  ) : (
+                    <Lucide name="user-round" size={30} color={COLORS.ink} />
+                  )}
+                </View>
+              </View>
+              {/* End Public Cover & Avatar */}
+
+              {/* Creator Identity */}
+              <View style={styles.info}>
+                <Text style={styles.name}>{creator.displayName}</Text>
+                <Text style={styles.handle}>@{creator.username}</Text>
+                {creator.bio ? <Text style={styles.bio}>{creator.bio}</Text> : null}
+              </View>
+              {/* End Creator Identity */}
+
+              {/* Public Segments */}
+              <View style={styles.segmentRow}>
+                <Pressable
+                  style={[styles.segBtn, segment === 'created' && styles.segBtnActive]}
+                  onPress={() => setSegment('created')}
+                >
+                  <Text
+                    style={[
+                      styles.segText,
+                      segment === 'created' && styles.segTextActive,
+                    ]}
+                  >
+                    Created
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.segBtn, segment === 'boards' && styles.segBtnActive]}
+                  onPress={() => setSegment('boards')}
+                >
+                  <Text
+                    style={[
+                      styles.segText,
+                      segment === 'boards' && styles.segTextActive,
+                    ]}
+                  >
+                    Public boards
+                  </Text>
+                </Pressable>
+              </View>
+              {/* End Public Segments */}
+            </View>
+          }
+          ListEmptyComponent={
+            segment === 'created' ? (
+              pinsQuery.isLoading ? (
+                <StatePanel loading title="Loading photographs" />
+              ) : (
+                <StatePanel icon="image" title="No published pins yet" />
               )
             ) : boardsQuery.isLoading ? (
-              <StatePanel compact loading title="Loading public boards" />
-            ) : boards.length === 0 ? (
-              <StatePanel compact icon="folder" title="No public boards" />
+              <StatePanel loading title="Loading public boards" />
             ) : (
-              <View style={styles.boardGrid}>
-                {boardRows.map((row, i) => (
-                  <View key={i} style={styles.boardRow}>
-                    {row.map((board) => (
-                      <BoardCard
-                        key={board.id}
-                        board={board}
-                        onPress={(b) =>
-                          router.push({ pathname: '/board/[id]', params: { id: b.id } })
-                        }
-                      />
-                    ))}
-                    {row.length === 1 ? <View style={styles.pinCol} /> : null}
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
-          {/* End Public Content */}
-        </ScrollView>
+              <StatePanel icon="folder" title="No public boards" />
+            )
+          }
+          renderItem={({ item, index }) => (
+            <View
+              style={
+                index % 2 === 0 ? styles.leftColumnItem : styles.rightColumnItem
+              }
+            >
+              {segment === 'created' ? (
+                <PinCard
+                  pin={item}
+                  onPress={(p) =>
+                    router.push({ pathname: '/pin/[id]', params: { id: p.id } })
+                  }
+                />
+              ) : (
+                <View style={styles.boardItemWrap}>
+                  <BoardCard
+                    board={item}
+                    onPress={(b) =>
+                      router.push({ pathname: '/board/[id]', params: { id: b.id } })
+                    }
+                  />
+                </View>
+              )}
+            </View>
+          )}
+        />
+        /* End Virtualized Public Creator Feed */
       )}
     </SafeAreaView>
   );
@@ -208,8 +203,11 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
   },
-  scrollContent: {
+  listContent: {
     paddingBottom: SPACING.xxl,
+  },
+  headerBlock: {
+    marginBottom: SPACING.md,
   },
   cover: {
     width: '100%',
@@ -286,23 +284,16 @@ const styles = StyleSheet.create({
   segTextActive: {
     color: COLORS.surface,
   },
-  body: {
-    marginHorizontal: SPACING.lg,
-    marginTop: SPACING.md,
+  leftColumnItem: {
+    paddingLeft: SPACING.lg,
+    paddingRight: SPACING.xs,
   },
-  pinColumns: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
+  rightColumnItem: {
+    paddingLeft: SPACING.xs,
+    paddingRight: SPACING.lg,
   },
-  pinCol: {
-    flex: 1,
-  },
-  boardGrid: {
-    gap: SPACING.md,
-  },
-  boardRow: {
-    flexDirection: 'row',
-    gap: SPACING.md,
+  boardItemWrap: {
+    marginBottom: SPACING.md,
   },
 });
 
