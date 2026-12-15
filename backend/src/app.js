@@ -3,7 +3,10 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { requestContext } from './middleware/requestContext.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { createAuthMiddleware } from './middleware/auth.js';
+import { createRateLimiters } from './middleware/rateLimit.js';
 import { createHealthRouter } from './routes/health.routes.js';
+import { createAuthRouter } from './routes/auth.routes.js';
 import { createMediaRouter } from './routes/media.routes.js';
 
 export const createApp = ({ pool, config, clock = () => new Date() }) => {
@@ -26,10 +29,13 @@ export const createApp = ({ pool, config, clock = () => new Date() }) => {
   );
   app.use(express.json({ limit: '256kb' }));
 
-  const context = { pool, config, clock };
+  const auth = createAuthMiddleware({ pool, clock });
+  const limiters = createRateLimiters(config);
+  const context = { pool, config, clock, auth, limiters };
 
   const apiV1 = express.Router();
   apiV1.use(createHealthRouter(context));
+  apiV1.use(createAuthRouter(context));
 
   app.use('/api/v1', apiV1);
   app.use(createMediaRouter(context));
