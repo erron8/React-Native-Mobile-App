@@ -1,9 +1,12 @@
 import { loadConfig } from './config/env.js';
 import { createDbPool } from './config/db.js';
 import { createApp } from './app.js';
+import { cleanStaleTempFiles, ensureUploadDirs } from './services/media.service.js';
 
 const startServer = async () => {
   const config = loadConfig();
+  await ensureUploadDirs(config.uploadDir);
+  await cleanStaleTempFiles(config.uploadDir);
   const pool = createDbPool(config.db);
   const app = createApp({ pool, config });
 

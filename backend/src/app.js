@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { requestContext } from './middleware/requestContext.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createHealthRouter } from './routes/health.routes.js';
+import { createMediaRouter } from './routes/media.routes.js';
 
 export const createApp = ({ pool, config, clock = () => new Date() }) => {
   const app = express();
@@ -31,6 +32,7 @@ export const createApp = ({ pool, config, clock = () => new Date() }) => {
   apiV1.use(createHealthRouter(context));
 
   app.use('/api/v1', apiV1);
+  app.use(createMediaRouter(context));
 
   app.use(notFoundHandler);
   app.use(errorHandler);
