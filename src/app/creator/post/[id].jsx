@@ -4,10 +4,10 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { Lucide } from '@react-native-vector-icons/lucide';
 import { useQuery } from '@tanstack/react-query';
-import { useAuth } from '../../context/AuthContext';
-import { api } from '../../services/api';
-import StatePanel from '../../components/StatePanel';
-import { COLORS, FONTS, RADII, SPACING, formatIdr } from '../../constants/theme';
+import { useAuth } from '../../../context/AuthContext';
+import { api } from '../../../services/api';
+import StatePanel from '../../../components/StatePanel';
+import { COLORS, FONTS, RADII, SPACING, formatIdr } from '../../../constants/theme';
 
 const CreatorPostAnalyticsScreen = () => {
   const { id } = useLocalSearchParams();

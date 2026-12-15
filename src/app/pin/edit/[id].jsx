@@ -15,10 +15,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useAuth } from '../../context/AuthContext';
-import { api } from '../../services/api';
-import StatePanel from '../../components/StatePanel';
-import { COLORS, FONTS, RADII, SPACING } from '../../constants/theme';
+import { useAuth } from '../../../context/AuthContext';
+import { api } from '../../../services/api';
+import StatePanel from '../../../components/StatePanel';
+import { COLORS, FONTS, RADII, SPACING } from '../../../constants/theme';
 
 const EditPinScreen = () => {
   const { id } = useLocalSearchParams();
