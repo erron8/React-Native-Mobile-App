@@ -61,8 +61,12 @@ components:
       type: object
       properties:
         id: { type: string }
-        url: { type: string }
+        tinyUrl: { type: string }
+        smallUrl: { type: string }
         thumbnailUrl: { type: string }
+        mediumUrl: { type: string }
+        url: { type: string }
+        tinyPreview: { type: [string, 'null'] }
         width: { type: integer }
         height: { type: integer }
         position: { type: integer }
@@ -104,6 +108,9 @@ components:
         isPrivate: { type: boolean }
         pinCount: { type: integer }
         coverUrls:
+          type: array
+          items: { type: string }
+        smallCoverUrls:
           type: array
           items: { type: string }
         updatedAt: { type: string, format: date-time }
