@@ -7,7 +7,12 @@ import { createAuthMiddleware } from './middleware/auth.js';
 import { createRateLimiters } from './middleware/rateLimit.js';
 import { createHealthRouter } from './routes/health.routes.js';
 import { createAuthRouter } from './routes/auth.routes.js';
+import { createCategoriesRouter } from './routes/categories.routes.js';
+import { createFeedRouter } from './routes/feed.routes.js';
+import { createPinsRouter } from './routes/pins.routes.js';
+import { createSearchRouter } from './routes/search.routes.js';
 import { createMediaRouter } from './routes/media.routes.js';
+import { createPinsService } from './services/pins.service.js';
 
 export const createApp = ({ pool, config, clock = () => new Date() }) => {
   const app = express();
@@ -31,11 +36,16 @@ export const createApp = ({ pool, config, clock = () => new Date() }) => {
 
   const auth = createAuthMiddleware({ pool, clock });
   const limiters = createRateLimiters(config);
-  const context = { pool, config, clock, auth, limiters };
+  const pinsService = createPinsService({ pool, config, clock });
+  const context = { pool, config, clock, auth, limiters, pinsService };
 
   const apiV1 = express.Router();
   apiV1.use(createHealthRouter(context));
   apiV1.use(createAuthRouter(context));
+  apiV1.use(createCategoriesRouter(context));
+  apiV1.use(createFeedRouter(context));
+  apiV1.use(createPinsRouter(context));
+  apiV1.use(createSearchRouter(context));
 
   app.use('/api/v1', apiV1);
   app.use(createMediaRouter(context));
