@@ -15,6 +15,7 @@ import { createInteractionsRouter } from './routes/interactions.routes.js';
 import { createBoardsRouter } from './routes/boards.routes.js';
 import { createUsersRouter } from './routes/users.routes.js';
 import { createNotificationsRouter } from './routes/notifications.routes.js';
+import { createCreatorRouter } from './routes/creator.routes.js';
 import { createPreviewRouter } from './routes/preview.routes.js';
 import { createMediaRouter } from './routes/media.routes.js';
 import { createPinsService } from './services/pins.service.js';
@@ -22,6 +23,7 @@ import { createInteractionsService } from './services/interactions.service.js';
 import { createBoardsService } from './services/boards.service.js';
 import { createUsersService } from './services/users.service.js';
 import { createNotificationsService } from './services/notifications.service.js';
+import { createCreatorService } from './services/creator.service.js';
 
 export const createApp = ({ pool, config, clock = () => new Date() }) => {
   const app = express();
@@ -60,6 +62,11 @@ export const createApp = ({ pool, config, clock = () => new Date() }) => {
     config,
     clock,
   });
+  const creatorService = createCreatorService({
+    pool,
+    config,
+    clock,
+  });
   const context = {
     pool,
     config,
@@ -71,7 +78,10 @@ export const createApp = ({ pool, config, clock = () => new Date() }) => {
     boardsService,
     usersService,
     notificationsService,
+    creatorService,
   };
+
+  app.locals.services = context;
 
   const apiV1 = express.Router();
   apiV1.use(createHealthRouter(context));
@@ -83,6 +93,7 @@ export const createApp = ({ pool, config, clock = () => new Date() }) => {
   apiV1.use(createInteractionsRouter(context));
   apiV1.use(createBoardsRouter(context));
   apiV1.use(createNotificationsRouter(context));
+  apiV1.use(createCreatorRouter(context));
   apiV1.use(createSearchRouter(context));
 
   app.use('/api/v1', apiV1);
