@@ -31,7 +31,18 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
+.env.*
+!.env.example
 .env*.local
+
+# backend runtime files
+/backend/uploads/
+/backend/coverage/
+
+# IDE folders
+.idea/
+.vscode/
 
 # typescript
 *.tsbuildinfo
