@@ -11,6 +11,7 @@ import {
 } from '../viewVisibility.js';
 import { createPrefetchScheduler } from '../prefetchScheduler.js';
 import { resolveApiBaseUrl } from '../resolveApiBaseUrl.js';
+import { createUploadFilePartFromFile } from '../uploadFormDataCore.js';
 
 test('FIX-002: imageNormalizeCore converts HEIC/HEIF and unsupported formats while keeping JPEG/PNG/WebP in sync', async () => {
   // HEIC with explicit mimeType
@@ -234,4 +235,26 @@ test('resolveApiBaseUrl automatically adapts stale private LAN IPs to live Expo 
     }),
     'https://api.folio.example.com/api/v1'
   );
+});
+
+test('createUploadFilePartFromFile satisfies expo/fetch FormData part contract (bytes + name + type + uri)', async () => {
+  const fakeBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+  const fakeFile = {
+    uri: 'file:///cache/avatar_tmp.jpg',
+    name: 'avatar_tmp.jpg',
+    type: 'image/jpeg',
+    bytes: async () => fakeBytes,
+  };
+
+  const part = createUploadFilePartFromFile(fakeFile, {
+    uri: 'file:///cache/avatar_tmp.jpg',
+    fileName: 'avatar.jpg',
+    mimeType: 'image/jpeg',
+  });
+
+  assert.equal(part.uri, 'file:///cache/avatar_tmp.jpg');
+  assert.equal(part.name, 'avatar.jpg');
+  assert.equal(part.type, 'image/jpeg');
+  assert.equal('bytes' in part, true);
+  assert.deepEqual(await part.bytes(), fakeBytes);
 });

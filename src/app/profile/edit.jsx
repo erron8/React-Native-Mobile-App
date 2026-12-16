@@ -2,9 +2,7 @@ import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
   Linking,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,6 +19,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { normalizeImageForUpload } from '../../utils/imageNormalize';
+import { createUploadFilePart } from '../../utils/uploadFormData';
 import { COLORS, FONTS, RADII, SPACING } from '../../constants/theme';
 
 const EditProfileScreen = () => {
@@ -90,11 +89,14 @@ const EditProfileScreen = () => {
       ? asset
       : await normalizeImageForUpload(asset, { defaultBaseName });
     const formData = new FormData();
-    formData.append('image', {
-      uri: ready.uri,
-      name: ready.fileName,
-      type: ready.mimeType,
-    });
+    formData.append(
+      'image',
+      createUploadFilePart({
+        uri: ready.uri,
+        fileName: ready.fileName,
+        mimeType: ready.mimeType,
+      })
+    );
     return formData;
   };
 
@@ -166,11 +168,13 @@ const EditProfileScreen = () => {
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
-      <KeyboardAvoidingView
+      <ScrollView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        contentContainerStyle={styles.content}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        <ScrollView contentContainerStyle={styles.content}>
           {/* Cover Picker */}
           <View style={styles.field}>
             <Text style={styles.label}>Cover photo</Text>
@@ -260,8 +264,7 @@ const EditProfileScreen = () => {
             )}
           </Pressable>
           {/* End Profile Fields */}
-        </ScrollView>
-      </KeyboardAvoidingView>
+      </ScrollView>
     </SafeAreaView>
   );
 };
@@ -275,7 +278,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
+    flexGrow: 1,
     padding: SPACING.lg,
+    paddingBottom: SPACING.xxl,
     gap: SPACING.lg,
   },
   field: {

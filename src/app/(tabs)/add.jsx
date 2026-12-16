@@ -22,6 +22,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { normalizeImageForUpload } from '../../utils/imageNormalize';
+import { createUploadFilePart } from '../../utils/uploadFormData';
 import StatePanel from '../../components/StatePanel';
 import { COLORS, FONTS, RADII, SPACING } from '../../constants/theme';
 
@@ -157,11 +158,14 @@ const Add = () => {
           });
 
       const formData = new FormData();
-      formData.append('image', {
-        uri: readyImage.uri,
-        name: readyImage.fileName,
-        type: readyImage.mimeType,
-      });
+      formData.append(
+        'image',
+        createUploadFilePart({
+          uri: readyImage.uri,
+          fileName: readyImage.fileName,
+          mimeType: readyImage.mimeType,
+        })
+      );
       formData.append('title', title.trim());
       formData.append('description', description.trim());
       formData.append('categoryId', categoryId);

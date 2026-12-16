@@ -132,12 +132,15 @@ const request = async (
     if (error instanceof ApiError) {
       throw error;
     }
-    if (error?.name === 'AbortError') {
+    if (error?.name === 'AbortError' || controller.signal.aborted) {
       throw new ApiError({
         status: 0,
         code: 'ABORTED',
         message: 'Request timed out or was cancelled.',
       });
+    }
+    if (typeof __DEV__ !== 'undefined' && __DEV__) {
+      console.warn('[Folio API]', method, url, error?.message || error);
     }
     throw new ApiError({
       status: 0,
