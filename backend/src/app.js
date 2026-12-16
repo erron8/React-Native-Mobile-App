@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { requestContext } from './middleware/requestContext.js';
+import { createRequestOriginMiddleware } from './config/requestOrigin.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createRateLimiters } from './middleware/rateLimit.js';
@@ -31,6 +32,7 @@ export const createApp = ({ pool, config, clock = () => new Date() }) => {
   app.set('trust proxy', false);
 
   app.use(requestContext);
+  app.use(createRequestOriginMiddleware(config));
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },

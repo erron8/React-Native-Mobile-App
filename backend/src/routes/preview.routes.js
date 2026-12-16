@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { resolvePublicBaseUrl } from '../config/requestOrigin.js';
 
 const escapeHtml = (value) =>
   String(value ?? '')
@@ -24,7 +25,7 @@ export const createPreviewRouter = ({ pinsService, config }) => {
       const safeCategory = escapeHtml(pin.category.name);
       const imageUrl = pin.images[0]?.url ? escapeHtml(pin.images[0].url) : '';
       const canonicalUrl = escapeHtml(
-        `${config.publicBaseUrl}/p/${encodeURIComponent(pin.id)}`
+        `${resolvePublicBaseUrl(config.publicBaseUrl)}/p/${encodeURIComponent(pin.id)}`
       );
       const deepLink = escapeHtml(`folio://pin/${encodeURIComponent(pin.id)}`);
 

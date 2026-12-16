@@ -1,13 +1,19 @@
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
+import { resolveApiBaseUrl } from '../utils/resolveApiBaseUrl';
 
-const DEFAULT_API_URL =
-  Platform.OS === 'android'
-    ? 'http://10.0.2.2:3000/api/v1'
-    : 'http://127.0.0.1:3000/api/v1';
+const EXPO_HOST_URI =
+  Constants.expoConfig?.hostUri ||
+  Constants.manifest2?.extra?.expoClient?.hostUri ||
+  Constants.manifest?.debuggerHost ||
+  null;
 
-export const API_BASE_URL = (
-  process.env.EXPO_PUBLIC_API_URL || DEFAULT_API_URL
-).replace(/\/+$/, '');
+export const API_BASE_URL = resolveApiBaseUrl({
+  envUrl: process.env.EXPO_PUBLIC_API_URL,
+  hostUri: EXPO_HOST_URI,
+  platformOS: Platform.OS,
+  isDev: typeof __DEV__ !== 'undefined' ? __DEV__ : false,
+});
 
 export const PUBLIC_ORIGIN = API_BASE_URL.replace(/\/api\/v1$/, '');
 

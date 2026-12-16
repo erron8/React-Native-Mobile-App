@@ -10,6 +10,7 @@ import {
   isPhotoQualifiedVisible,
 } from '../viewVisibility.js';
 import { createPrefetchScheduler } from '../prefetchScheduler.js';
+import { resolveApiBaseUrl } from '../resolveApiBaseUrl.js';
 
 test('FIX-002: imageNormalizeCore converts HEIC/HEIF and unsupported formats while keeping JPEG/PNG/WebP in sync', async () => {
   // HEIC with explicit mimeType
@@ -176,4 +177,61 @@ test('IMG-005: prefetchScheduler strictly enforces max 2 concurrency, retries fa
   scheduler.enqueue(['u7', 'u8']);
   assert.equal(scheduler.getStats().activeInFlight, 0);
   assert.equal(scheduler.getStats().skippedConstrained, 2);
+});
+
+test('resolveApiBaseUrl automatically adapts stale private LAN IPs to live Expo hostUri in dev', () => {
+  // Stale hotspot IP in .env.local while Expo is connected on home Wi-Fi
+  assert.equal(
+    resolveApiBaseUrl({
+      envUrl: 'http://172.20.10.2:3000/api/v1',
+      hostUri: '192.168.1.14:8081',
+      platformOS: 'ios',
+      isDev: true,
+    }),
+    'http://192.168.1.14:3000/api/v1'
+  );
+
+  // Unset envUrl uses live Expo hostUri directly
+  assert.equal(
+    resolveApiBaseUrl({
+      envUrl: '',
+      hostUri: '172.20.10.4:8081',
+      platformOS: 'ios',
+      isDev: true,
+    }),
+    'http://172.20.10.4:3000/api/v1'
+  );
+
+  // Android localhost maps to emulator host loopback 10.0.2.2
+  assert.equal(
+    resolveApiBaseUrl({
+      envUrl: '',
+      hostUri: '127.0.0.1:8081',
+      platformOS: 'android',
+      isDev: true,
+    }),
+    'http://10.0.2.2:3000/api/v1'
+  );
+
+  // Expo tunnel host is ignored so it does not break port 3000
+  assert.equal(
+    resolveApiBaseUrl({
+      envUrl: 'http://192.168.1.14:3000/api/v1',
+      hostUri: 'abc123.exp.direct',
+      platformOS: 'ios',
+      isDev: true,
+    }),
+    'http://192.168.1.14:3000/api/v1'
+  );
+
+  // Production / custom public domain is never rewritten
+  assert.equal(
+    resolveApiBaseUrl({
+      envUrl: 'https://api.folio.example.com/api/v1',
+      hostUri: '192.168.1.14:8081',
+      platformOS: 'ios',
+      isDev: true,
+    }),
+    'https://api.folio.example.com/api/v1'
+  );
 });

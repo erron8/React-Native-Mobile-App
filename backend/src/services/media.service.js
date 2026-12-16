@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
+import { resolvePublicBaseUrl } from '../config/requestOrigin.js';
 import {
   payloadTooLarge,
   unsupportedMediaType,
@@ -264,13 +265,14 @@ export const processAndStoreProfileImage = async ({
 };
 
 export const buildPinMediaUrls = (publicBaseUrl, mediaId, revision = null) => {
+  const baseUrl = resolvePublicBaseUrl(publicBaseUrl);
   const suffix = revision ? `?v=${encodeURIComponent(revision)}` : '';
   return {
-    tinyUrl: `${publicBaseUrl}/media/${mediaId}/tiny${suffix}`,
-    smallUrl: `${publicBaseUrl}/media/${mediaId}/small${suffix}`,
-    thumbnailUrl: `${publicBaseUrl}/media/${mediaId}/thumb${suffix}`,
-    mediumUrl: `${publicBaseUrl}/media/${mediaId}/medium${suffix}`,
-    url: `${publicBaseUrl}/media/${mediaId}/display${suffix}`,
+    tinyUrl: `${baseUrl}/media/${mediaId}/tiny${suffix}`,
+    smallUrl: `${baseUrl}/media/${mediaId}/small${suffix}`,
+    thumbnailUrl: `${baseUrl}/media/${mediaId}/thumb${suffix}`,
+    mediumUrl: `${baseUrl}/media/${mediaId}/medium${suffix}`,
+    url: `${baseUrl}/media/${mediaId}/display${suffix}`,
   };
 };
 
@@ -281,7 +283,8 @@ export const buildUserMediaUrl = (
   revision = null
 ) => {
   if (!storageKey) return null;
+  const baseUrl = resolvePublicBaseUrl(publicBaseUrl);
   const baseName = path.basename(storageKey, path.extname(storageKey));
   const suffix = revision ? `?v=${encodeURIComponent(revision)}` : '';
-  return `${publicBaseUrl}/media/${baseName}/${variant}${suffix}`;
+  return `${baseUrl}/media/${baseName}/${variant}${suffix}`;
 };
