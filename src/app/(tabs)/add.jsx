@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -20,6 +21,7 @@ import { Lucide } from '@react-native-vector-icons/lucide';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { normalizeImageForUpload } from '../../utils/imageNormalize';
 import StatePanel from '../../components/StatePanel';
 import { COLORS, FONTS, RADII, SPACING } from '../../constants/theme';
 
@@ -46,6 +48,7 @@ const Add = () => {
   const [tagsText, setTagsText] = useState('');
   const [allowDownload, setAllowDownload] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [preparingImage, setPreparingImage] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
 
@@ -77,12 +80,24 @@ const Add = () => {
   };
 
   const handleChoosePhoto = async () => {
+    if (preparingImage || submitting) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert(
-        'Photo library permission needed',
-        'Please allow photo library access in Settings to choose a photograph.'
-      );
+      if (permission.canAskAgain === false) {
+        Alert.alert(
+          'Photo library permission needed',
+          'Enable photo library access in your device Settings to choose a photograph.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Open Settings', onPress: () => Linking.openSettings() },
+          ]
+        );
+      } else {
+        Alert.alert(
+          'Photo library permission needed',
+          'Please allow photo library access to choose a photograph.'
+        );
+      }
       return;
     }
 
@@ -93,14 +108,33 @@ const Add = () => {
     });
 
     if (!result.canceled && result.assets?.[0]) {
-      setSelectedImage(result.assets[0]);
-      setFieldErrors((prev) => ({ ...prev, image: undefined }));
-      markDraftMutated();
+      setPreparingImage(true);
+      setErrorMessage('');
+      try {
+        const normalized = await normalizeImageForUpload(result.assets[0], {
+          defaultBaseName: 'photo',
+        });
+        setSelectedImage({
+          ...normalized,
+          normalized: true,
+        });
+        setFieldErrors((prev) => ({ ...prev, image: undefined }));
+        markDraftMutated();
+      } catch (error) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          image:
+            error?.message ||
+            'Could not prepare this photo for upload. Please choose a JPEG, PNG, or WebP photograph.',
+        }));
+      } finally {
+        setPreparingImage(false);
+      }
     }
   };
 
   const handlePublish = async () => {
-    if (submitting) return;
+    if (submitting || preparingImage) return;
     setErrorMessage('');
     setFieldErrors({});
 
@@ -116,19 +150,17 @@ const Add = () => {
 
     setSubmitting(true);
     try {
-      const formData = new FormData();
-      const rawName = selectedImage.fileName || 'photo.jpg';
-      const normalizedMime =
-        selectedImage.mimeType === 'image/png' ||
-        selectedImage.mimeType === 'image/webp' ||
-        selectedImage.mimeType === 'image/jpeg'
-          ? selectedImage.mimeType
-          : 'image/jpeg';
+      const readyImage = selectedImage.normalized
+        ? selectedImage
+        : await normalizeImageForUpload(selectedImage, {
+            defaultBaseName: 'photo',
+          });
 
+      const formData = new FormData();
       formData.append('image', {
-        uri: selectedImage.uri,
-        name: rawName,
-        type: normalizedMime,
+        uri: readyImage.uri,
+        name: readyImage.fileName,
+        type: readyImage.mimeType,
       });
       formData.append('title', title.trim());
       formData.append('description', description.trim());
@@ -210,7 +242,9 @@ const Add = () => {
     );
   }
 
-  const canPublish = Boolean(selectedImage && title.trim() && categoryId && !submitting);
+  const canPublish = Boolean(
+    selectedImage && title.trim() && categoryId && !submitting && !preparingImage
+  );
   const parsedTags = parseTagsList(tagsText);
 
   return (
@@ -248,11 +282,18 @@ const Add = () => {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Change selected photo"
+                  disabled={preparingImage}
                   style={styles.changePhotoBtn}
                   onPress={handleChoosePhoto}
                 >
-                  <Lucide name="image" size={16} color={COLORS.surface} />
-                  <Text style={styles.chooseButtonText}>Change photo</Text>
+                  {preparingImage ? (
+                    <ActivityIndicator size="small" color={COLORS.surface} />
+                  ) : (
+                    <>
+                      <Lucide name="image" size={16} color={COLORS.surface} />
+                      <Text style={styles.chooseButtonText}>Change photo</Text>
+                    </>
+                  )}
                 </Pressable>
               </View>
             ) : (
@@ -260,15 +301,20 @@ const Add = () => {
                 <Lucide name="image-plus" size={28} color={COLORS.ink} />
                 <Text style={styles.photoTitle}>Add a photo</Text>
                 <Text style={styles.photoHint}>
-                  JPEG, PNG, or WebP up to 10 MiB. Original photos are eligible for Creator Studio.
+                  JPEG, PNG, WebP, or iPhone HEIC (converted automatically) up to 10 MiB. Original photos are eligible for Creator Studio.
                 </Text>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Choose photo"
+                  disabled={preparingImage}
                   style={styles.chooseButton}
                   onPress={handleChoosePhoto}
                 >
-                  <Text style={styles.chooseButtonText}>Choose photo</Text>
+                  {preparingImage ? (
+                    <ActivityIndicator size="small" color={COLORS.surface} />
+                  ) : (
+                    <Text style={styles.chooseButtonText}>Choose photo</Text>
+                  )}
                 </Pressable>
               </>
             )}

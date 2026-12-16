@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -16,28 +17,44 @@ import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { Lucide } from '@react-native-vector-icons/lucide';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { normalizeImageForUpload } from '../../utils/imageNormalize';
 import { COLORS, FONTS, RADII, SPACING } from '../../constants/theme';
 
 const EditProfileScreen = () => {
   const router = useRouter();
-  const { user, updateCurrentUser } = useAuth();
+  const queryClient = useQueryClient();
+  const { user, accountScope, updateCurrentUser } = useAuth();
 
   const [displayName, setDisplayName] = useState(user?.displayName || '');
   const [bio, setBio] = useState(user?.bio || '');
   const [avatarAsset, setAvatarAsset] = useState(null);
   const [coverAsset, setCoverAsset] = useState(null);
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
   const pickPhoto = async (kind) => {
+    if (preparingPhoto || saving) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert(
-        'Permission needed',
-        'Allow photo library access to update your profile image.'
-      );
+      if (permission.canAskAgain === false) {
+        Alert.alert(
+          'Permission needed',
+          'Enable photo library access in Settings to update your profile image.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Open Settings', onPress: () => Linking.openSettings() },
+          ]
+        );
+      } else {
+        Alert.alert(
+          'Permission needed',
+          'Allow photo library access to update your profile image.'
+        );
+      }
       return;
     }
 
@@ -49,23 +66,40 @@ const EditProfileScreen = () => {
     });
 
     if (!result.canceled && result.assets?.[0]) {
-      if (kind === 'avatar') setAvatarAsset(result.assets[0]);
-      else setCoverAsset(result.assets[0]);
+      setPreparingPhoto(true);
+      setErrorMessage('');
+      try {
+        const normalized = await normalizeImageForUpload(result.assets[0], {
+          defaultBaseName: kind,
+        });
+        if (kind === 'avatar') setAvatarAsset({ ...normalized, normalized: true });
+        else setCoverAsset({ ...normalized, normalized: true });
+      } catch (error) {
+        setErrorMessage(
+          error?.message ||
+            'Could not prepare the selected photo. Please choose a JPEG, PNG, or WebP image.'
+        );
+      } finally {
+        setPreparingPhoto(false);
+      }
     }
   };
 
-  const buildFileFormData = (asset, defaultName) => {
+  const buildFileFormData = async (asset, defaultBaseName) => {
+    const ready = asset.normalized
+      ? asset
+      : await normalizeImageForUpload(asset, { defaultBaseName });
     const formData = new FormData();
     formData.append('image', {
-      uri: asset.uri,
-      name: asset.fileName || defaultName,
-      type: asset.mimeType || 'image/jpeg',
+      uri: ready.uri,
+      name: ready.fileName,
+      type: ready.mimeType,
     });
     return formData;
   };
 
   const handleSave = async () => {
-    if (saving) return;
+    if (saving || preparingPhoto) return;
     if (!displayName.trim()) {
       setErrorMessage('Display name is required.');
       return;
@@ -89,9 +123,8 @@ const EditProfileScreen = () => {
 
     if (avatarAsset) {
       try {
-        const res = await api.uploadAvatar(
-          buildFileFormData(avatarAsset, 'avatar.jpg')
-        );
+        const formData = await buildFileFormData(avatarAsset, 'avatar');
+        const res = await api.uploadAvatar(formData);
         latestUser = res.data;
         updateCurrentUser(latestUser);
         setAvatarAsset(null);
@@ -102,15 +135,20 @@ const EditProfileScreen = () => {
 
     if (coverAsset) {
       try {
-        const res = await api.uploadCover(
-          buildFileFormData(coverAsset, 'cover.jpg')
-        );
+        const formData = await buildFileFormData(coverAsset, 'cover');
+        const res = await api.uploadCover(formData);
         latestUser = res.data;
         updateCurrentUser(latestUser);
         setCoverAsset(null);
       } catch (error) {
         partialErrors.push(error?.message || 'Cover upload failed.');
       }
+    }
+
+    if (user?.id) {
+      queryClient.invalidateQueries({ queryKey: ['publicUser', user.id] });
+      queryClient.invalidateQueries({ queryKey: [accountScope, 'feed'] });
+      queryClient.invalidateQueries({ queryKey: [accountScope, 'pin'] });
     }
 
     setSaving(false);
@@ -211,11 +249,11 @@ const EditProfileScreen = () => {
 
           <Pressable
             accessibilityRole="button"
-            disabled={saving}
-            style={[styles.saveBtn, saving && styles.disabledBtn]}
+            disabled={saving || preparingPhoto}
+            style={[styles.saveBtn, (saving || preparingPhoto) && styles.disabledBtn]}
             onPress={handleSave}
           >
-            {saving ? (
+            {saving || preparingPhoto ? (
               <ActivityIndicator color={COLORS.surface} />
             ) : (
               <Text style={styles.saveBtnText}>Save profile</Text>
