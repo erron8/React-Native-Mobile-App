@@ -17,8 +17,8 @@ import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-rou
 import { Image } from 'expo-image';
 import { FlashList } from '@shopify/flash-list';
 import * as Clipboard from 'expo-clipboard';
-import * as FileSystem from 'expo-file-system';
-import * as MediaLibrary from 'expo-media-library';
+import { File, Paths } from 'expo-file-system';
+import { Asset, requestPermissionsAsync } from 'expo-media-library';
 import { Lucide } from '@react-native-vector-icons/lucide';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
@@ -72,6 +72,16 @@ const PinDetail = () => {
 
   const viewSentRef = useRef(false);
   const resumedRef = useRef(false);
+  const downloadAbortRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (downloadAbortRef.current) {
+        downloadAbortRef.current.abort();
+        downloadAbortRef.current = null;
+      }
+    };
+  }, [pinId, accountScope]);
 
   const pinQuery = useQuery({
     queryKey: [accountScope, 'pin', pinId],
@@ -353,11 +363,15 @@ const PinDetail = () => {
     }
 
     setDownloadBusy(true);
-    let tempUri = null;
+    let tempFile = null;
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+
     try {
-      const permission = await MediaLibrary.requestPermissionsAsync();
+      // Request minimal write-only photo library permission on SDK 58
+      const permission = await requestPermissionsAsync(true, ['photo']);
       if (!permission.granted) {
-        if (!permission.canAskAgain) {
+        if (permission.canAskAgain === false) {
           Alert.alert(
             'Photo library permission needed',
             'Enable photo library access in your device Settings to save images.',
@@ -373,32 +387,56 @@ const PinDetail = () => {
       }
 
       const token = getApiToken();
-      tempUri = `${FileSystem.cacheDirectory}folio-dl-${pin.id}-${Date.now()}.jpg`;
-      const downloadResult = await FileSystem.downloadAsync(
+      const safePinId = String(pin.id).replace(/[^a-zA-Z0-9_-]/g, '');
+      tempFile = new File(
+        Paths.cache,
+        `folio-dl-${safePinId || 'photo'}-${Date.now()}.jpg`
+      );
+
+      const downloaded = await File.downloadFileAsync(
         api.getPinDownloadUrl(pin.id),
-        tempUri,
+        tempFile,
         {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
+          idempotent: true,
+          signal: controller.signal,
         }
       );
 
-      if (downloadResult.status !== 200) {
-        throw new Error(
-          downloadResult.status === 403
-            ? 'Downloads are disabled by the creator.'
-            : 'Could not download image from server.'
-        );
+      if (!downloaded?.uri || !tempFile.exists || tempFile.size === 0) {
+        throw new Error('Downloaded image file was empty. Please try again.');
       }
 
-      await MediaLibrary.saveToLibraryAsync(downloadResult.uri);
+      await Asset.create(downloaded.uri);
       showToast({ message: 'Saved photograph to your photo library.' });
     } catch (error) {
-      showToast({
-        message: error?.message || 'Download failed. Please try again.',
-      });
+      if (controller.signal.aborted) {
+        return;
+      }
+      const rawMsg = String(error?.message || '');
+      if (rawMsg.includes('403')) {
+        showToast({ message: 'Downloads are disabled by the creator.' });
+      } else if (rawMsg.includes('404')) {
+        showToast({ message: 'This photograph is no longer available to download.' });
+      } else if (rawMsg.includes('401')) {
+        showToast({ message: 'Please sign in again to download this photograph.' });
+      } else {
+        showToast({
+          message: rawMsg || 'Download failed. Please try again.',
+        });
+      }
     } finally {
-      if (tempUri) {
-        await FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+      if (downloadAbortRef.current === controller) {
+        downloadAbortRef.current = null;
+      }
+      if (tempFile) {
+        try {
+          if (tempFile.exists) {
+            tempFile.delete();
+          }
+        } catch {
+          // Ignore temporary file cleanup errors
+        }
       }
       setDownloadBusy(false);
     }
