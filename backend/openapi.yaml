@@ -61,6 +61,7 @@ components:
       type: object
       properties:
         id: { type: string }
+        revision: { type: string, description: Content revision tag paired with ?v=<revision> immutable URLs }
         tinyUrl: { type: string }
         smallUrl: { type: string }
         thumbnailUrl: { type: string }
@@ -259,10 +260,12 @@ paths:
     get:
       operationId: downloadPin
       security: [{ bearerAuth: [] }]
+      summary: Stream pre-generated high-resolution JPEG derivative with private no-store cache headers
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
-        '200': { description: Image bytes }
+        '200': { description: Pre-generated JPEG image bytes (Cache-Control private, no-store) }
         '403': { description: Download disabled }
+        '404': { description: Pin or download derivative unavailable }
   /search:
     get:
       operationId: searchPins

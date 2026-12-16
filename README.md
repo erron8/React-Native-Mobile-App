@@ -5,12 +5,12 @@ Folio adalah aplikasi mobile koleksi inspirasi visual, publikasi fotografi, dan 
 ## Fitur utama V2
 
 - **Autentikasi & Guest Browsing**: Tamu dapat menjelajahi Home, Search, Pin Detail, viewer layar penuh, dan profil kreator publik tanpa dipaksa login. Saat tamu menekan aksi member (Save, Like, Download, Add, Notifications), aplikasi menyimpan tujuan aksi, mengarahkan ke Login/Register, dan melanjutkan aksi otomatis setelah berhasil masuk.
-- **Home Feed & Kategori**: Masonry 2 kolom dengan `@shopify/flash-list`, filter kategori dinamis, cursor pagination, pull-to-refresh, controlled prefetching (6 thumbnail di depan), dan pemulihan posisi scroll.
-- **Pin Detail & Fullscreen Photo Viewer**: Preview rasio tetap `5:8` dengan progressive loading (thumbnail ter-cache → medium 1080px WebP), ketuk foto untuk membuka viewer layar penuh (`contain`, uncropped) beresolusi 2048px WebP, Like optimistik dengan rollback, Save ke banyak board dengan Undo, Share native + Copy LAN link (`/p/:id`), Download ke galeri (jika diizinkan kreator), Hide, Report, dan rekomendasi serupa (`More to explore` & `More to discover`).
-- **Boards & Koleksi**: CRUD board publik/privat, pencarian board di server, transaksi atomik saat membuat board sambil menyimpan pin pertama, tab `Boards`, `Saved` (terdeduplikasi), dan `Created` di Profile.
-- **Publishing & Media Pipeline**: Unggah foto dari galeri dengan `Idempotency-Key` anti-duplikat, validasi format/ukuran (`<= 10 MiB`, `<= 40 MP`), auto-orientasi EXIF, strip metadata, dan generasi 5 varian WebP (`tiny 32px`, `small 200px`, `thumb 560px`, `medium 1080px`, `display 2048px`) dengan `ETag` + `Cache-Control: immutable`.
-- **Notifications**: Inbox aktivitas khusus penerima (`like`, `save`, `creator_milestone`) terkelompok `Today` / `Yesterday` / `Earlier`, badge unread di tab bar, mark-as-read, dan mark-all-read tanpa pernah membocorkan nama board privat.
-- **Creator Studio (Simulasi Akademik)**: Pendaftaran eksplisit, pelacakan qualified view 3 detik penuh dengan token bertanda tangan HMAC (1 view per viewer/pin/hari zona `Asia/Makassar`), akuntansi transaksi milestone Rp10.000 per 1.000 qualified views per post secara terpisah, dashboard periode (`7d`/`30d`/`All`), dan riwayat reward historis. *Tidak ada transaksi uang nyata atau penarikan dana.*
+- **Home Feed & Kategori**: Masonry 2 kolom dengan `@shopify/flash-list`, filter kategori dinamis, cursor pagination, pull-to-refresh, prefetching terikat (maks 2 request paralel untuk thumbnail di depan, otomatis batal saat pindah tab/filter/akun), dan pemulihan posisi scroll.
+- **Pin Detail & Fullscreen Photo Viewer**: Preview rasio tetap `5:8` dengan progressive loading (thumbnail ter-cache → medium 1080px WebP), ketuk foto untuk membuka viewer layar penuh (`contain`, uncropped) beresolusi 2048px WebP, Like optimistik dengan rollback, Save ke banyak board dengan Undo, Share native + Copy LAN link (`/p/:id`), Download ke galeri memakai Expo SDK 58 `File`/`Paths`/`Asset` API (jika diizinkan kreator), Hide, Report, serta dua kelompok rekomendasi terpisah (`More to explore` dan `More to discover`).
+- **Boards & Koleksi**: CRUD board publik/privat, pencarian board di server dengan cursor pagination penuh, transaksi atomik saat membuat board sambil menyimpan pin pertama, tab `Boards`, `Saved` (terdeduplikasi), dan `Created` di Profile.
+- **Publishing & Media Pipeline**: Unggah foto dari galeri dengan konversi on-device otomatis (HEIC/HEIF → JPEG lewat `expo-image-manipulator`), `Idempotency-Key` anti-duplikat, validasi format/ukuran (`<= 10 MiB`, `<= 40 MP`), auto-orientasi EXIF, strip metadata, dan generasi 5 varian WebP (`tiny 32px`, `small 200px`, `thumb 560px`, `medium 1080px`, `display 2048px`) + 1 turunan JPEG download pra-generasi (`Cache-Control: private, no-store`). URL media memakai revisi (`?v=<rev>`) sehingga `immutable` hanya aktif untuk URL ber-revisi tetap sementara alias tanpa revisi selalu revalidasi (`no-cache, must-revalidate` + `ETag`).
+- **Notifications**: Inbox aktivitas tervirtualisasi (`FlashList` + cursor pagination) khusus penerima (`like`, `save`, `creator_milestone`) terkelompok `Today` / `Yesterday` / `Earlier`, badge unread di tab bar, mark-as-read, dan mark-all-read tanpa pernah membocorkan nama board privat.
+- **Creator Studio (Simulasi Akademik)**: Pendaftaran eksplisit, pelacakan qualified view 3 detik penuh berdasarkan pengukuran area foto terlihat `>= 50%` pada viewport aktif dengan token bertanda tangan HMAC (1 view per viewer/pin/hari zona `Asia/Makassar`), akuntansi transaksi milestone Rp10.000 per 1.000 qualified views per post secara terpisah, daftar post & riwayat reward tervirtualisasi dengan cursor pagination, dan dashboard periode (`7d`/`30d`/`All`). *Tidak ada transaksi uang nyata atau penarikan dana.*
 
 ## Arsitektur & struktur direktori
 
@@ -21,9 +21,10 @@ Folio adalah aplikasi mobile koleksi inspirasi visual, publikasi fotografi, dan 
 │   ├── components/           # PinCard, BoardCard, BoardPickerSheet, FullscreenPhotoModal, StatePanel
 │   ├── constants/            # Token desain Folio & helper format IDR
 │   ├── context/              # AuthContext (Expo SecureStore + isolasi cache per akun)
-│   └── services/             # REST API client (fetch + AbortSignal + Bearer token)
+│   ├── services/             # REST API client (fetch + AbortSignal + Bearer token)
+│   └── utils/                # Konversi gambar on-device, pengukuran viewport, bounded prefetch
 ├── backend/
-│   ├── database/             # Provisioning SQL, 6 migrasi MySQL 8, seed & media backfill
+│   ├── database/             # Provisioning SQL, 7 migrasi MySQL 8, seed & media backfill (--dry-run)
 │   ├── scripts/              # Benchmark performa gambar (benchmarkImages.js)
 │   ├── src/                  # Express /api/v1, /media/:id/:variant, /p/:id, services & middleware
 │   ├── tests/                # Suite tes integrasi node:test + Supertest (MySQL nyata)
@@ -71,9 +72,10 @@ curl http://127.0.0.1:3000/api/v1/health
 # {"status":"ok","database":"connected"}
 ```
 
-Untuk migrasi foto lama ke 5 varian WebP:
+Untuk migrasi foto lama ke 5 varian WebP + turunan download JPEG (mendukung mode `--dry-run` tanpa mengubah DB/disk):
 
 ```sh
+node backend/database/migrateMediaVariants.js --dry-run
 npm --prefix backend run media:backfill
 ```
 
@@ -110,7 +112,8 @@ Alur demo 2 akun:
 
 ```sh
 npm --prefix backend test
-node backend/scripts/benchmarkImages.js
+node --test src/utils/__tests__/auditUtils.test.mjs
+NODE_ENV=test node backend/scripts/benchmarkImages.js
 ```
 
 ## Aset dan referensi
