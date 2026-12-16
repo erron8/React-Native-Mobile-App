@@ -28,6 +28,20 @@ const SEGMENTS = [
   { key: 'created', label: 'Created' },
 ];
 
+const dedupePages = (pages = []) => {
+  const seen = new Set();
+  const list = [];
+  for (const page of pages) {
+    for (const item of page?.data || []) {
+      if (item?.id && !seen.has(item.id)) {
+        seen.add(item.id);
+        list.push(item);
+      }
+    }
+  }
+  return list;
+};
+
 const Profile = () => {
   const { top } = useSafeAreaInsets();
   const router = useRouter();
@@ -78,6 +92,19 @@ const Profile = () => {
     getNextPageParam: (lastPage) => lastPage?.nextCursor || undefined,
     enabled: isAuthenticated && Boolean(user?.id) && activeSegment === 'created',
   });
+
+  const boards = useMemo(
+    () => dedupePages(boardsQuery.data?.pages),
+    [boardsQuery.data]
+  );
+  const savedPins = useMemo(
+    () => dedupePages(savedQuery.data?.pages),
+    [savedQuery.data]
+  );
+  const createdPins = useMemo(
+    () => dedupePages(createdQuery.data?.pages),
+    [createdQuery.data]
+  );
 
   const handleLogout = () => {
     Alert.alert('Sign out', 'Are you sure you want to sign out of Folio?', [
@@ -157,33 +184,6 @@ const Profile = () => {
       </SafeAreaView>
     );
   }
-
-  const dedupePages = (pages = []) => {
-    const seen = new Set();
-    const list = [];
-    for (const page of pages) {
-      for (const item of page?.data || []) {
-        if (item?.id && !seen.has(item.id)) {
-          seen.add(item.id);
-          list.push(item);
-        }
-      }
-    }
-    return list;
-  };
-
-  const boards = useMemo(
-    () => dedupePages(boardsQuery.data?.pages),
-    [boardsQuery.data]
-  );
-  const savedPins = useMemo(
-    () => dedupePages(savedQuery.data?.pages),
-    [savedQuery.data]
-  );
-  const createdPins = useMemo(
-    () => dedupePages(createdQuery.data?.pages),
-    [createdQuery.data]
-  );
 
   const activeQuery =
     activeSegment === 'boards'
