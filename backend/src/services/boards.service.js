@@ -62,7 +62,7 @@ export const createBoardsService = ({ pool, config, clock, pinsService }) => {
     );
 
     const [coverRows] = await executor.query(
-      `SELECT bp.board_id, pi.id AS media_id, bp.saved_at
+      `SELECT bp.board_id, pi.id AS media_id, pi.revision AS media_revision, bp.saved_at
        FROM board_pins bp
        INNER JOIN pins p ON p.id = bp.pin_id
        INNER JOIN pin_images pi ON pi.pin_id = p.id AND pi.position = 0
@@ -77,7 +77,7 @@ export const createBoardsService = ({ pool, config, clock, pinsService }) => {
       if (!coverMap.has(row.board_id)) coverMap.set(row.board_id, []);
       const list = coverMap.get(row.board_id);
       if (list.length < 2) {
-        list.push(row.media_id);
+        list.push({ id: row.media_id, revision: row.media_revision || null });
       }
     }
 
@@ -89,7 +89,7 @@ export const createBoardsService = ({ pool, config, clock, pinsService }) => {
         },
         {
           publicBaseUrl: config.publicBaseUrl,
-          coverMediaIds: coverMap.get(row.id) || [],
+          coverMediaItems: coverMap.get(row.id) || [],
         }
       )
     );
@@ -311,9 +311,11 @@ export const createBoardsService = ({ pool, config, clock, pinsService }) => {
          u.username AS creator_username,
          u.display_name AS creator_display_name,
          u.avatar_key AS creator_avatar_key,
+         u.avatar_revision AS creator_avatar_revision,
          c.name AS category_name,
          c.slug AS category_slug,
          pi.id AS image_id,
+         pi.revision AS image_revision,
          pi.width AS image_width,
          pi.height AS image_height,
          pi.position AS image_position,

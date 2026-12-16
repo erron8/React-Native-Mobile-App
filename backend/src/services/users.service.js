@@ -45,7 +45,7 @@ export const createUsersService = ({ pool, config, clock, pinsService, boardsSer
 
   const getPublicUser = async (userId) => {
     const [rows] = await pool.query(
-      'SELECT id, username, display_name, bio, avatar_key, cover_key FROM users WHERE id = ? LIMIT 1',
+      'SELECT id, username, display_name, bio, avatar_key, avatar_revision, cover_key, cover_revision FROM users WHERE id = ? LIMIT 1',
       [userId]
     );
     if (rows.length === 0) {
@@ -103,10 +103,12 @@ export const createUsersService = ({ pool, config, clock, pinsService, boardsSer
     const column = kind === 'cover' ? 'cover_key' : 'avatar_key';
     const secondaryColumn =
       kind === 'cover' ? 'cover_medium_key' : 'avatar_small_key';
+    const revisionColumn =
+      kind === 'cover' ? 'cover_revision' : 'avatar_revision';
     try {
       await pool.query(
-        `UPDATE users SET ${column} = ?, ${secondaryColumn} = ?, updated_at = ? WHERE id = ?`,
-        [stored.key, stored.secondaryKey, toMysqlUtc(clock()), userId]
+        `UPDATE users SET ${column} = ?, ${secondaryColumn} = ?, ${revisionColumn} = ?, updated_at = ? WHERE id = ?`,
+        [stored.key, stored.secondaryKey, stored.revision, toMysqlUtc(clock()), userId]
       );
     } catch (error) {
       await deleteMediaKeys(config.uploadDir, [stored.key, stored.secondaryKey]);
@@ -160,9 +162,11 @@ export const createUsersService = ({ pool, config, clock, pinsService, boardsSer
          u.username AS creator_username,
          u.display_name AS creator_display_name,
          u.avatar_key AS creator_avatar_key,
+         u.avatar_revision AS creator_avatar_revision,
          c.name AS category_name,
          c.slug AS category_slug,
          pi.id AS image_id,
+         pi.revision AS image_revision,
          pi.width AS image_width,
          pi.height AS image_height,
          pi.position AS image_position,
@@ -231,9 +235,11 @@ export const createUsersService = ({ pool, config, clock, pinsService, boardsSer
            u.username AS creator_username,
            u.display_name AS creator_display_name,
            u.avatar_key AS creator_avatar_key,
+           u.avatar_revision AS creator_avatar_revision,
            c.name AS category_name,
            c.slug AS category_slug,
            pi.id AS image_id,
+           pi.revision AS image_revision,
            pi.width AS image_width,
            pi.height AS image_height,
            pi.position AS image_position,
@@ -252,8 +258,8 @@ export const createUsersService = ({ pool, config, clock, pinsService, boardsSer
          GROUP BY
            p.id, p.creator_id, p.category_id, p.title, p.description,
            p.status, p.published_at, p.allow_download, p.reward_eligible,
-           u.username, u.display_name, u.avatar_key,
-           c.name, c.slug, pi.id, pi.width, pi.height, pi.position, pi.tiny_data_uri
+           u.username, u.display_name, u.avatar_key, u.avatar_revision,
+           c.name, c.slug, pi.id, pi.revision, pi.width, pi.height, pi.position, pi.tiny_data_uri
        ) AS saved_agg
        ${cursorClause}
        ORDER BY saved_agg.latest_saved_at DESC, saved_agg.id DESC

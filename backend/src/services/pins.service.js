@@ -127,9 +127,11 @@ const BASE_PIN_SELECT = `
     u.username AS creator_username,
     u.display_name AS creator_display_name,
     u.avatar_key AS creator_avatar_key,
+    u.avatar_revision AS creator_avatar_revision,
     c.name AS category_name,
     c.slug AS category_slug,
     pi.id AS image_id,
+    pi.revision AS image_revision,
     pi.width AS image_width,
     pi.height AS image_height,
     pi.position AS image_position,
@@ -289,9 +291,11 @@ export const createPinsService = ({ pool, config, clock }) => {
           u.username AS creator_username,
           u.display_name AS creator_display_name,
           u.avatar_key AS creator_avatar_key,
+          u.avatar_revision AS creator_avatar_revision,
           c.name AS category_name,
           c.slug AS category_slug,
           pi.id AS image_id,
+          pi.revision AS image_revision,
           pi.width AS image_width,
           pi.height AS image_height,
           pi.position AS image_position,
@@ -599,9 +603,11 @@ export const createPinsService = ({ pool, config, clock }) => {
           u.username AS creator_username,
           u.display_name AS creator_display_name,
           u.avatar_key AS creator_avatar_key,
+          u.avatar_revision AS creator_avatar_revision,
           c.name AS category_name,
           c.slug AS category_slug,
           pi.id AS image_id,
+          pi.revision AS image_revision,
           pi.width AS image_width,
           pi.height AS image_height,
           pi.position AS image_position,
@@ -741,9 +747,9 @@ export const createPinsService = ({ pool, config, clock }) => {
         await conn.query(
           `INSERT INTO pin_images (
              id, pin_id, display_key, thumb_key, tiny_key, small_key, medium_key,
-             width, height, tiny_data_uri, position, created_at
+             download_key, revision, width, height, tiny_data_uri, position, created_at
            )
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
           [
             storedImage.id,
             pinId,
@@ -752,6 +758,8 @@ export const createPinsService = ({ pool, config, clock }) => {
             storedImage.tinyKey,
             storedImage.smallKey,
             storedImage.mediumKey,
+            storedImage.downloadKey,
+            storedImage.revision,
             storedImage.width,
             storedImage.height,
             storedImage.tinyDataUri,
@@ -784,6 +792,7 @@ export const createPinsService = ({ pool, config, clock }) => {
         storedImage.thumbKey,
         storedImage.mediumKey,
         storedImage.displayKey,
+        storedImage.downloadKey,
       ]);
 
       if (error?.code === 'ER_DUP_ENTRY') {
@@ -926,7 +935,7 @@ export const createPinsService = ({ pool, config, clock }) => {
     }
 
     const [mediaRows] = await pool.query(
-      'SELECT tiny_key, small_key, thumb_key, medium_key, display_key FROM pin_images WHERE pin_id = ?',
+      'SELECT tiny_key, small_key, thumb_key, medium_key, display_key, download_key FROM pin_images WHERE pin_id = ?',
       [pinId]
     );
 
@@ -947,32 +956,44 @@ export const createPinsService = ({ pool, config, clock }) => {
       m.thumb_key,
       m.medium_key,
       m.display_key,
+      m.download_key,
     ]);
     await deleteMediaKeys(config.uploadDir, keysToRemove);
   };
 
   const getDownloadFile = async ({ pinId }) => {
     const [rows] = await pool.query(
-      `SELECT p.id, p.title, p.allow_download, pi.display_key
+      `SELECT p.id, p.title, p.allow_download, pi.download_key, pi.display_key
        FROM pins p
        LEFT JOIN pin_images pi ON pi.pin_id = p.id AND pi.position = 0
        WHERE p.id = ? AND p.status = 'published' AND p.deleted_at IS NULL
        LIMIT 1`,
       [pinId]
     );
-    if (rows.length === 0 || !rows[0].display_key) {
+    if (rows.length === 0 || (!rows[0].download_key && !rows[0].display_key)) {
       throw notFound('Pin not found.');
     }
     if (!rows[0].allow_download) {
       throw forbidden('Downloads are disabled by the creator.', 'DOWNLOAD_DISABLED');
     }
 
-    const fullPath = resolveSafeMediaPath(config.uploadDir, rows[0].display_key);
+    const storageKey =
+      rows[0].download_key ||
+      (rows[0].display_key && /\.(jpe?g)$/i.test(rows[0].display_key)
+        ? rows[0].display_key
+        : null);
+
+    if (!storageKey) {
+      throw notFound('Download file is unavailable.');
+    }
+
+    const fullPath = resolveSafeMediaPath(config.uploadDir, storageKey);
     if (!fullPath) {
       throw notFound('Image file is unavailable.');
     }
+    let stat;
     try {
-      await fs.access(fullPath);
+      stat = await fs.stat(fullPath);
     } catch {
       throw notFound('Image file is unavailable.');
     }
@@ -986,6 +1007,8 @@ export const createPinsService = ({ pool, config, clock }) => {
     return {
       fullPath,
       fileName: `folio-${safeSlug}.jpg`,
+      contentType: 'image/jpeg',
+      contentLength: stat.size,
     };
   };
 

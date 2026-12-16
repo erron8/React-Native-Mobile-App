@@ -88,15 +88,17 @@ export const seedCreatorDemo = async (config = loadConfig()) => {
     await pool.query(
       `INSERT INTO pin_images (
          id, pin_id, display_key, thumb_key, tiny_key, small_key, medium_key,
-         width, height, tiny_data_uri, position
+         download_key, revision, width, height, tiny_data_uri, position
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
        ON DUPLICATE KEY UPDATE
          display_key = VALUES(display_key),
          thumb_key = VALUES(thumb_key),
          tiny_key = VALUES(tiny_key),
          small_key = VALUES(small_key),
          medium_key = VALUES(medium_key),
+         download_key = VALUES(download_key),
+         revision = VALUES(revision),
          width = VALUES(width),
          height = VALUES(height),
          tiny_data_uri = VALUES(tiny_data_uri)`,
@@ -108,6 +110,8 @@ export const seedCreatorDemo = async (config = loadConfig()) => {
         processed.tinyKey,
         processed.smallKey,
         processed.mediumKey,
+        processed.downloadKey,
+        processed.revision,
         processed.width,
         processed.height,
         processed.tinyDataUri,

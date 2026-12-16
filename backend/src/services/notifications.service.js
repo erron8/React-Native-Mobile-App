@@ -22,7 +22,11 @@ export const createNotificationsService = ({ pool, config, clock }) => {
       pinAvailable,
       pinThumbnailUrl:
         pinAvailable && row.pin_image_id
-          ? buildPinMediaUrls(config.publicBaseUrl, row.pin_image_id).smallUrl
+          ? buildPinMediaUrls(
+              config.publicBaseUrl,
+              row.pin_image_id,
+              row.pin_image_revision || null
+            ).smallUrl
           : null,
       actor: row.actor_id
         ? {
@@ -32,7 +36,8 @@ export const createNotificationsService = ({ pool, config, clock }) => {
             avatarUrl: buildUserMediaUrl(
               config.publicBaseUrl,
               row.actor_avatar_key,
-              'small'
+              'small',
+              row.actor_avatar_revision || null
             ),
           }
         : null,
@@ -61,10 +66,12 @@ export const createNotificationsService = ({ pool, config, clock }) => {
       a.username AS actor_username,
       a.display_name AS actor_display_name,
       a.avatar_key AS actor_avatar_key,
+      a.avatar_revision AS actor_avatar_revision,
       p.title AS pin_title,
       p.status AS pin_status,
       p.deleted_at AS pin_deleted_at,
       pi.id AS pin_image_id,
+      pi.revision AS pin_image_revision,
       cr.milestone_no AS reward_milestone_no,
       cr.amount_idr AS reward_amount_idr
     FROM notifications n

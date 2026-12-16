@@ -35,7 +35,9 @@ export const createAuthMiddleware = ({ pool, clock }) => {
          u.display_name,
          u.bio,
          u.avatar_key,
+         u.avatar_revision,
          u.cover_key,
+         u.cover_revision,
          ca.status AS creator_status,
          ca.enrolled_at AS creator_enrolled_at
        FROM sessions s

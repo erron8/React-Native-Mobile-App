@@ -18,7 +18,10 @@ export const IMAGE_VARIANT_SPECS = {
   thumb: { maxEdge: 560, quality: 80 },
   medium: { maxEdge: 1080, quality: 82 },
   display: { maxEdge: 2048, quality: 84 },
+  download: { maxEdge: 2048, quality: 90 },
 };
+
+export const generateRevision = () => crypto.randomBytes(6).toString('hex');
 
 export const ensureUploadDirs = async (uploadDir) => {
   await fs.mkdir(path.join(uploadDir, 'tmp'), { recursive: true });
@@ -108,7 +111,7 @@ export const validateAndDecodeImage = async (buffer) => {
 };
 
 const encodeWebpVariant = async (buffer, { maxEdge, quality }, outputPath) => {
-  const info = await sharp(buffer, { limitInputPixels: MAX_DECODED_PIXELS })
+  return sharp(buffer, { limitInputPixels: MAX_DECODED_PIXELS })
     .rotate()
     .resize({
       width: maxEdge,
@@ -118,28 +121,46 @@ const encodeWebpVariant = async (buffer, { maxEdge, quality }, outputPath) => {
     })
     .webp({ quality, effort: 4 })
     .toFile(outputPath);
+};
 
-  return info;
+const encodeJpegDownloadVariant = async (buffer, { maxEdge, quality }, outputPath) => {
+  return sharp(buffer, { limitInputPixels: MAX_DECODED_PIXELS })
+    .rotate()
+    .resize({
+      width: maxEdge,
+      height: maxEdge,
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
+    .jpeg({ quality, mozjpeg: true })
+    .toFile(outputPath);
 };
 
 export const processAndStorePinImage = async ({
   buffer,
   uploadDir,
   mediaId = crypto.randomUUID(),
+  revision = generateRevision(),
 }) => {
   await validateAndDecodeImage(buffer);
   await ensureUploadDirs(uploadDir);
 
-  const variantNames = ['tiny', 'small', 'thumb', 'medium', 'display'];
+  const webpNames = ['tiny', 'small', 'thumb', 'medium', 'display'];
+  const stem = `${mediaId}-${revision}`;
   const tmpPaths = {};
   const keys = {};
   const finalPaths = {};
 
-  for (const name of variantNames) {
-    tmpPaths[name] = path.join(uploadDir, 'tmp', `${mediaId}-${name}.webp`);
-    keys[name] = `pins/${mediaId}-${name}.webp`;
+  for (const name of webpNames) {
+    tmpPaths[name] = path.join(uploadDir, 'tmp', `${stem}-${name}.webp`);
+    keys[name] = `pins/${stem}-${name}.webp`;
     finalPaths[name] = path.join(uploadDir, keys[name]);
   }
+  tmpPaths.download = path.join(uploadDir, 'tmp', `${stem}-download.jpg`);
+  keys.download = `pins/${stem}-download.jpg`;
+  finalPaths.download = path.join(uploadDir, keys.download);
+
+  const allNames = [...webpNames, 'download'];
 
   try {
     const [tinyBuf, , , , displayInfo] = await Promise.all([
@@ -157,29 +178,32 @@ export const processAndStorePinImage = async ({
       encodeWebpVariant(buffer, IMAGE_VARIANT_SPECS.thumb, tmpPaths.thumb),
       encodeWebpVariant(buffer, IMAGE_VARIANT_SPECS.medium, tmpPaths.medium),
       encodeWebpVariant(buffer, IMAGE_VARIANT_SPECS.display, tmpPaths.display),
+      encodeJpegDownloadVariant(buffer, IMAGE_VARIANT_SPECS.download, tmpPaths.download),
     ]);
 
     await fs.writeFile(tmpPaths.tiny, tinyBuf);
     const tinyDataUri = `data:image/webp;base64,${tinyBuf.toString('base64')}`;
 
     await Promise.all(
-      variantNames.map((name) => fs.rename(tmpPaths[name], finalPaths[name]))
+      allNames.map((name) => fs.rename(tmpPaths[name], finalPaths[name]))
     );
 
     return {
       id: mediaId,
+      revision,
       tinyKey: keys.tiny,
       smallKey: keys.small,
       thumbKey: keys.thumb,
       mediumKey: keys.medium,
       displayKey: keys.display,
+      downloadKey: keys.download,
       tinyDataUri,
       width: displayInfo.width,
       height: displayInfo.height,
     };
   } catch (error) {
     await Promise.all(
-      variantNames.flatMap((name) => [
+      allNames.flatMap((name) => [
         fs.rm(tmpPaths[name], { force: true }).catch(() => {}),
         fs.rm(finalPaths[name], { force: true }).catch(() => {}),
       ])
@@ -193,6 +217,7 @@ export const processAndStoreProfileImage = async ({
   uploadDir,
   kind,
   mediaId = `u_${crypto.randomUUID().replace(/-/g, '')}`,
+  revision = generateRevision(),
 }) => {
   await validateAndDecodeImage(buffer);
   await ensureUploadDirs(uploadDir);
@@ -202,8 +227,12 @@ export const processAndStoreProfileImage = async ({
   const secondaryEdge = kind === 'cover' ? 1080 : 200;
   const secondarySuffix = kind === 'cover' ? '-medium' : '-small';
 
-  const tmpMain = path.join(uploadDir, 'tmp', `${mediaId}.webp`);
-  const tmpSecondary = path.join(uploadDir, 'tmp', `${mediaId}${secondarySuffix}.webp`);
+  const tmpMain = path.join(uploadDir, 'tmp', `${mediaId}-${revision}.webp`);
+  const tmpSecondary = path.join(
+    uploadDir,
+    'tmp',
+    `${mediaId}-${revision}${secondarySuffix}.webp`
+  );
   const key = `${folder}/${mediaId}.webp`;
   const secondaryKey = `${folder}/${mediaId}${secondarySuffix}.webp`;
   const finalMain = path.join(uploadDir, key);
@@ -224,28 +253,35 @@ export const processAndStoreProfileImage = async ({
       fs.rename(tmpSecondary, finalSecondary),
     ]);
 
-    return { mediaId, key, secondaryKey };
+    return { mediaId, revision, key, secondaryKey };
   } catch (error) {
     await Promise.all([
       fs.rm(tmpMain, { force: true }).catch(() => {}),
       fs.rm(tmpSecondary, { force: true }).catch(() => {}),
-      fs.rm(finalMain, { force: true }).catch(() => {}),
-      fs.rm(finalSecondary, { force: true }).catch(() => {}),
     ]);
     throw error;
   }
 };
 
-export const buildPinMediaUrls = (publicBaseUrl, mediaId) => ({
-  tinyUrl: `${publicBaseUrl}/media/${mediaId}/tiny`,
-  smallUrl: `${publicBaseUrl}/media/${mediaId}/small`,
-  thumbnailUrl: `${publicBaseUrl}/media/${mediaId}/thumb`,
-  mediumUrl: `${publicBaseUrl}/media/${mediaId}/medium`,
-  url: `${publicBaseUrl}/media/${mediaId}/display`,
-});
+export const buildPinMediaUrls = (publicBaseUrl, mediaId, revision = null) => {
+  const suffix = revision ? `?v=${encodeURIComponent(revision)}` : '';
+  return {
+    tinyUrl: `${publicBaseUrl}/media/${mediaId}/tiny${suffix}`,
+    smallUrl: `${publicBaseUrl}/media/${mediaId}/small${suffix}`,
+    thumbnailUrl: `${publicBaseUrl}/media/${mediaId}/thumb${suffix}`,
+    mediumUrl: `${publicBaseUrl}/media/${mediaId}/medium${suffix}`,
+    url: `${publicBaseUrl}/media/${mediaId}/display${suffix}`,
+  };
+};
 
-export const buildUserMediaUrl = (publicBaseUrl, storageKey, variant = 'display') => {
+export const buildUserMediaUrl = (
+  publicBaseUrl,
+  storageKey,
+  variant = 'display',
+  revision = null
+) => {
   if (!storageKey) return null;
   const baseName = path.basename(storageKey, path.extname(storageKey));
-  return `${publicBaseUrl}/media/${baseName}/${variant}`;
+  const suffix = revision ? `?v=${encodeURIComponent(revision)}` : '';
+  return `${publicBaseUrl}/media/${baseName}/${variant}${suffix}`;
 };

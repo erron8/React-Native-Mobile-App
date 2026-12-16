@@ -572,6 +572,7 @@ export const seedDatabase = async (config = loadConfig()) => {
     for (const user of SEED_USERS) {
       let coverKey = null;
       let coverMediumKey = null;
+      let coverRevision = '1';
       if (user.coverAsset) {
         const coverBuffer = await fs.readFile(path.join(repoRoot, user.coverAsset));
         const stored = await processAndStoreProfileImage({
@@ -582,16 +583,18 @@ export const seedDatabase = async (config = loadConfig()) => {
         });
         coverKey = stored.key;
         coverMediumKey = stored.secondaryKey;
+        coverRevision = stored.revision;
       }
 
       await pool.query(
-        `INSERT INTO users (id, email, username, display_name, bio, password_hash, cover_key, cover_medium_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO users (id, email, username, display_name, bio, password_hash, cover_key, cover_medium_key, cover_revision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            display_name = VALUES(display_name),
            bio = VALUES(bio),
            cover_key = VALUES(cover_key),
-           cover_medium_key = VALUES(cover_medium_key)`,
+           cover_medium_key = VALUES(cover_medium_key),
+           cover_revision = VALUES(cover_revision)`,
         [
           user.id,
           user.email,
@@ -601,6 +604,7 @@ export const seedDatabase = async (config = loadConfig()) => {
           passwordHash,
           coverKey,
           coverMediumKey,
+          coverRevision,
         ]
       );
     }
@@ -668,15 +672,17 @@ export const seedDatabase = async (config = loadConfig()) => {
       await pool.query(
         `INSERT INTO pin_images (
            id, pin_id, display_key, thumb_key, tiny_key, small_key, medium_key,
-           width, height, tiny_data_uri, position
+           download_key, revision, width, height, tiny_data_uri, position
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
          ON DUPLICATE KEY UPDATE
            display_key = VALUES(display_key),
            thumb_key = VALUES(thumb_key),
            tiny_key = VALUES(tiny_key),
            small_key = VALUES(small_key),
            medium_key = VALUES(medium_key),
+           download_key = VALUES(download_key),
+           revision = VALUES(revision),
            width = VALUES(width),
            height = VALUES(height),
            tiny_data_uri = VALUES(tiny_data_uri)`,
@@ -688,6 +694,8 @@ export const seedDatabase = async (config = loadConfig()) => {
           processed.tinyKey,
           processed.smallKey,
           processed.mediumKey,
+          processed.downloadKey,
+          processed.revision,
           processed.width,
           processed.height,
           processed.tinyDataUri,

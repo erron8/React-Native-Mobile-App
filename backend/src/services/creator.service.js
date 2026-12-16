@@ -408,7 +408,11 @@ export const createCreatorService = ({ pool, config, clock }) => {
         title: row.title,
         thumbnailUrl:
           !archived && row.image_id
-            ? buildPinMediaUrls(config.publicBaseUrl, row.image_id).smallUrl
+            ? buildPinMediaUrls(
+                config.publicBaseUrl,
+                row.image_id,
+                row.image_revision || null
+              ).smallUrl
             : null,
         archived,
         rewardEligible: Boolean(row.reward_eligible),
@@ -432,6 +436,7 @@ export const createCreatorService = ({ pool, config, clock }) => {
         p.reward_eligible,
         p.qualified_count,
         pi.id AS image_id,
+        pi.revision AS image_revision,
         (SELECT COUNT(*) FROM likes l WHERE l.pin_id = p.id) AS likes_count,
         (SELECT COUNT(*) FROM board_pins bp WHERE bp.pin_id = p.id) AS saves_count,
         (SELECT COUNT(*) FROM creator_rewards cr WHERE cr.pin_id = p.id) AS milestones_earned,

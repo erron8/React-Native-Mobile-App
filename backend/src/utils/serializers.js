@@ -19,8 +19,18 @@ export const serializePublicUser = (row, publicBaseUrl) => ({
   username: row.username,
   displayName: row.display_name,
   bio: row.bio || '',
-  avatarUrl: buildUserMediaUrl(publicBaseUrl, row.avatar_key, 'small'),
-  coverUrl: buildUserMediaUrl(publicBaseUrl, row.cover_key, 'medium'),
+  avatarUrl: buildUserMediaUrl(
+    publicBaseUrl,
+    row.avatar_key,
+    'small',
+    row.avatar_revision || null
+  ),
+  coverUrl: buildUserMediaUrl(
+    publicBaseUrl,
+    row.cover_key,
+    'medium',
+    row.cover_revision || null
+  ),
 });
 
 export const serializeOwnUser = (row, publicBaseUrl) => ({
@@ -34,11 +44,13 @@ export const serializePin = (
   row,
   { publicBaseUrl, tags = [], savedBoardIds = [], includeDetail = true }
 ) => {
+  const revision = row.image_revision || null;
   const images = row.image_id
     ? [
         {
           id: row.image_id,
-          ...buildPinMediaUrls(publicBaseUrl, row.image_id),
+          revision: revision || '1',
+          ...buildPinMediaUrls(publicBaseUrl, row.image_id, revision),
           tinyPreview: row.image_tiny_data_uri || null,
           width: Number(row.image_width),
           height: Number(row.image_height),
@@ -54,7 +66,12 @@ export const serializePin = (
       id: row.creator_id,
       username: row.creator_username,
       displayName: row.creator_display_name,
-      avatarUrl: buildUserMediaUrl(publicBaseUrl, row.creator_avatar_key, 'small'),
+      avatarUrl: buildUserMediaUrl(
+        publicBaseUrl,
+        row.creator_avatar_key,
+        'small',
+        row.creator_avatar_revision || null
+      ),
     },
     category: {
       id: row.category_id,
@@ -78,18 +95,18 @@ export const serializePin = (
   return base;
 };
 
-export const serializeBoard = (row, { publicBaseUrl, coverMediaIds = [] }) => ({
+export const serializeBoard = (row, { publicBaseUrl, coverMediaItems = [] }) => ({
   id: row.id,
   ownerId: row.owner_id,
   title: row.title,
   description: row.description || '',
   isPrivate: Boolean(row.is_private),
   pinCount: Number(row.pin_count || 0),
-  coverUrls: coverMediaIds.map(
-    (mediaId) => buildPinMediaUrls(publicBaseUrl, mediaId).thumbnailUrl
+  coverUrls: coverMediaItems.map(
+    (item) => buildPinMediaUrls(publicBaseUrl, item.id, item.revision).thumbnailUrl
   ),
-  smallCoverUrls: coverMediaIds.map(
-    (mediaId) => buildPinMediaUrls(publicBaseUrl, mediaId).smallUrl
+  smallCoverUrls: coverMediaItems.map(
+    (item) => buildPinMediaUrls(publicBaseUrl, item.id, item.revision).smallUrl
   ),
   updatedAt: toIsoUtc(row.updated_at),
 });
