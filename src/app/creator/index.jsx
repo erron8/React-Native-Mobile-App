@@ -1,5 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,8 +11,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
+import { FlashList } from '@shopify/flash-list';
 import { Lucide } from '@react-native-vector-icons/lucide';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import StatePanel from '../../components/StatePanel';
@@ -42,9 +44,12 @@ const CreatorStudioScreen = () => {
     enabled: isAuthenticated && isEnrolled,
   });
 
-  const creatorPinsQuery = useQuery({
+  const creatorPinsQuery = useInfiniteQuery({
     queryKey: [accountScope, 'creatorPins'],
-    queryFn: ({ signal }) => api.getCreatorPins({ limit: 50 }, signal),
+    queryFn: ({ pageParam, signal }) =>
+      api.getCreatorPins({ limit: 20, cursor: pageParam || undefined }, signal),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage?.nextCursor || undefined,
     enabled: isAuthenticated && isEnrolled,
   });
 
@@ -59,6 +64,31 @@ const CreatorStudioScreen = () => {
       }
     }, [isAuthenticated, isEnrolled])
   );
+
+  const creatorPins = useMemo(() => {
+    const pages = creatorPinsQuery.data?.pages || [];
+    const seen = new Set();
+    const list = [];
+    for (const page of pages) {
+      for (const item of page?.data || []) {
+        if (item?.pinId && !seen.has(item.pinId)) {
+          seen.add(item.pinId);
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  }, [creatorPinsQuery.data]);
+
+  const handleEndReached = () => {
+    if (
+      creatorPinsQuery.hasNextPage &&
+      !creatorPinsQuery.isFetchingNextPage &&
+      !creatorPinsQuery.isFetchNextPageError
+    ) {
+      creatorPinsQuery.fetchNextPage();
+    }
+  };
 
   if (!isAuthenticated) {
     return (
@@ -122,16 +152,178 @@ const CreatorStudioScreen = () => {
   }
 
   const stats = dashboardQuery.data?.data || null;
-  const creatorPins = creatorPinsQuery.data?.data || [];
+
+  const renderHeader = () => (
+    <View style={styles.headerBlock}>
+      {/* Simulation Disclosure */}
+      <View style={styles.simBanner}>
+        <Text style={styles.simBannerTitle}>Estimated earnings · Simulation</Text>
+        <Text style={styles.simBannerText}>
+          Reward per 1,000 qualified views ({formatIdr(stats?.rewardPerMilestoneIdr || 10000)}).
+          Academic simulation only — no real funds or payouts.
+        </Text>
+      </View>
+      {/* End Simulation Disclosure */}
+
+      {/* Period Filter */}
+      <View style={styles.periodRow}>
+        {PERIODS.map((p) => {
+          const selected = period === p.key;
+          return (
+            <Pressable
+              key={p.key}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              style={[styles.periodChip, selected && styles.periodChipActive]}
+              onPress={() => setPeriod(p.key)}
+            >
+              <Text
+                style={[
+                  styles.periodLabel,
+                  selected && styles.periodLabelActive,
+                ]}
+              >
+                {p.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {/* End Period Filter */}
+
+      {/* Summary Metrics Grid */}
+      {dashboardQuery.isLoading ? (
+        <StatePanel compact loading title="Loading Creator analytics" />
+      ) : dashboardQuery.isError ? (
+        <StatePanel
+          compact
+          icon="wifi-off"
+          title="Could not load dashboard"
+          actionLabel="Retry"
+          onAction={() => dashboardQuery.refetch()}
+        />
+      ) : stats ? (
+        <>
+          <View style={styles.earningsCard}>
+            <Text style={styles.earningsLabel}>
+              Estimated earnings · Simulation
+            </Text>
+            <Text style={styles.earningsValue}>
+              {formatIdr(stats.simulatedIdr)}
+            </Text>
+            <Text style={styles.earningsMeta}>
+              {stats.grantCount}{' '}
+              {stats.grantCount === 1 ? 'milestone grant' : 'milestone grants'} ·{' '}
+              {stats.qualifiedViews.toLocaleString()} qualified views
+            </Text>
+
+            <Pressable
+              accessibilityRole="button"
+              style={styles.historyBtn}
+              onPress={() => router.push('/creator/rewards')}
+            >
+              <Text style={styles.historyBtnText}>View reward history</Text>
+              <Lucide name="chevron-right" size={16} color={COLORS.ink} />
+            </Pressable>
+          </View>
+
+          <View style={styles.metricsRow}>
+            <View style={styles.statTile}>
+              <Text style={styles.statValue}>{stats.likes}</Text>
+              <Text style={styles.statLabel}>Likes</Text>
+            </View>
+            <View style={styles.statTile}>
+              <Text style={styles.statValue}>{stats.saves}</Text>
+              <Text style={styles.statLabel}>Saves</Text>
+            </View>
+            <View style={styles.statTile}>
+              <Text style={styles.statValue}>{stats.postCount}</Text>
+              <Text style={styles.statLabel}>Active posts</Text>
+            </View>
+          </View>
+        </>
+      ) : null}
+      {/* End Summary Metrics Grid */}
+
+      {/* Posts Heading */}
+      <Text style={styles.sectionTitle}>Post performance</Text>
+      {/* End Posts Heading */}
+    </View>
+  );
+
+  const renderEmpty = () => {
+    if (creatorPinsQuery.isLoading) {
+      return <StatePanel compact loading title="Loading post metrics" />;
+    }
+    if (creatorPinsQuery.isError) {
+      return (
+        <StatePanel
+          compact
+          icon="wifi-off"
+          title="Could not load post performance"
+          actionLabel="Retry"
+          onAction={() => creatorPinsQuery.refetch()}
+        />
+      );
+    }
+    return (
+      <StatePanel
+        compact
+        icon="camera"
+        title="No creator posts yet"
+        message="Publish an original photograph to start tracking qualified views."
+        actionLabel="Publish a photo"
+        onAction={() => router.push('/(tabs)/add')}
+      />
+    );
+  };
+
+  const renderFooter = () => {
+    if (creatorPinsQuery.isFetchingNextPage) {
+      return (
+        <View style={styles.footer}>
+          <ActivityIndicator size="small" color={COLORS.ink} />
+        </View>
+      );
+    }
+    if (creatorPinsQuery.isFetchNextPageError) {
+      return (
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>Could not load more posts.</Text>
+          <Pressable
+            accessibilityRole="button"
+            style={styles.retryPill}
+            onPress={() => creatorPinsQuery.fetchNextPage()}
+          >
+            <Text style={styles.retryPillText}>Retry</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    return null;
+  };
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
-      <ScrollView
+      {/* Virtualized Creator Posts List */}
+      <FlashList
+        data={creatorPins}
+        keyExtractor={(item) => item.pinId}
+        drawDistance={500}
+        ListHeaderComponent={renderHeader}
+        ListEmptyComponent={renderEmpty}
+        ListFooterComponent={renderFooter}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={0.4}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
-            refreshing={dashboardQuery.isRefetching || creatorPinsQuery.isRefetching}
+            refreshing={
+              dashboardQuery.isRefetching ||
+              (creatorPinsQuery.isRefetching &&
+                !creatorPinsQuery.isFetchingNextPage)
+            }
             onRefresh={() => {
               dashboardQuery.refetch();
               creatorPinsQuery.refetch();
@@ -139,183 +331,75 @@ const CreatorStudioScreen = () => {
             tintColor={COLORS.ink}
           />
         }
-      >
-        {/* Simulation Disclosure */}
-        <View style={styles.simBanner}>
-          <Text style={styles.simBannerTitle}>Estimated earnings · Simulation</Text>
-          <Text style={styles.simBannerText}>
-            Reward per 1,000 qualified views ({formatIdr(stats?.rewardPerMilestoneIdr || 10000)}).
-            Academic simulation only — no real funds or payouts.
-          </Text>
-        </View>
-        {/* End Simulation Disclosure */}
-
-        {/* Period Filter */}
-        <View style={styles.periodRow}>
-          {PERIODS.map((p) => {
-            const selected = period === p.key;
-            return (
-              <Pressable
-                key={p.key}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                style={[styles.periodChip, selected && styles.periodChipActive]}
-                onPress={() => setPeriod(p.key)}
-              >
-                <Text
-                  style={[
-                    styles.periodLabel,
-                    selected && styles.periodLabelActive,
-                  ]}
-                >
-                  {p.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        {/* End Period Filter */}
-
-        {/* Summary Metrics Grid */}
-        {dashboardQuery.isLoading ? (
-          <StatePanel compact loading title="Loading Creator analytics" />
-        ) : dashboardQuery.isError ? (
-          <StatePanel
-            compact
-            icon="wifi-off"
-            title="Could not load dashboard"
-            actionLabel="Retry"
-            onAction={() => dashboardQuery.refetch()}
-          />
-        ) : stats ? (
-          <>
-            <View style={styles.earningsCard}>
-              <Text style={styles.earningsLabel}>
-                Estimated earnings · Simulation
-              </Text>
-              <Text style={styles.earningsValue}>
-                {formatIdr(stats.simulatedIdr)}
-              </Text>
-              <Text style={styles.earningsMeta}>
-                {stats.grantCount}{' '}
-                {stats.grantCount === 1 ? 'milestone grant' : 'milestone grants'} ·{' '}
-                {stats.qualifiedViews.toLocaleString()} qualified views
-              </Text>
-
-              <Pressable
-                accessibilityRole="button"
-                style={styles.historyBtn}
-                onPress={() => router.push('/creator/rewards')}
-              >
-                <Text style={styles.historyBtnText}>View reward history</Text>
-                <Lucide name="chevron-right" size={16} color={COLORS.ink} />
-              </Pressable>
-            </View>
-
-            <View style={styles.metricsRow}>
-              <View style={styles.statTile}>
-                <Text style={styles.statValue}>{stats.likes}</Text>
-                <Text style={styles.statLabel}>Likes</Text>
+        renderItem={({ item }) => {
+          const pct = Math.min(
+            100,
+            Math.round((item.progress / (item.viewThreshold || 1000)) * 100)
+          );
+          return (
+            <Pressable
+              accessibilityRole="button"
+              style={styles.postRow}
+              onPress={() =>
+                router.push({
+                  pathname: '/creator/post/[id]',
+                  params: { id: item.pinId },
+                })
+              }
+            >
+              <View style={styles.postThumb}>
+                {item.thumbnailUrl ? (
+                  <Image
+                    source={{ uri: item.thumbnailUrl }}
+                    recyclingKey={item.pinId}
+                    style={styles.thumbImg}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                  />
+                ) : (
+                  <Lucide name="archive" size={18} color={COLORS.muted} />
+                )}
               </View>
-              <View style={styles.statTile}>
-                <Text style={styles.statValue}>{stats.saves}</Text>
-                <Text style={styles.statLabel}>Saves</Text>
-              </View>
-              <View style={styles.statTile}>
-                <Text style={styles.statValue}>{stats.postCount}</Text>
-                <Text style={styles.statLabel}>Active posts</Text>
-              </View>
-            </View>
-          </>
-        ) : null}
-        {/* End Summary Metrics Grid */}
 
-        {/* Per-Post Analytics Section */}
-        <View style={styles.postsSection}>
-          <Text style={styles.sectionTitle}>Post performance</Text>
-
-          {creatorPinsQuery.isLoading ? (
-            <StatePanel compact loading title="Loading post metrics" />
-          ) : creatorPins.length === 0 ? (
-            <StatePanel
-              compact
-              icon="camera"
-              title="No creator posts yet"
-              message="Publish an original photograph to start tracking qualified views."
-              actionLabel="Publish a photo"
-              onAction={() => router.push('/(tabs)/add')}
-            />
-          ) : (
-            creatorPins.map((item) => {
-              const pct = Math.min(
-                100,
-                Math.round((item.progress / (item.viewThreshold || 1000)) * 100)
-              );
-              return (
-                <Pressable
-                  key={item.pinId}
-                  accessibilityRole="button"
-                  style={styles.postRow}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/creator/post/[id]',
-                      params: { id: item.pinId },
-                    })
-                  }
-                >
-                  <View style={styles.postThumb}>
-                    {item.thumbnailUrl ? (
-                      <Image
-                        source={{ uri: item.thumbnailUrl }}
-                        style={styles.thumbImg}
-                        contentFit="cover"
-                      />
-                    ) : (
-                      <Lucide name="archive" size={18} color={COLORS.muted} />
-                    )}
-                  </View>
-
-                  <View style={styles.postInfo}>
-                    <View style={styles.postTitleRow}>
-                      <Text style={styles.postTitle} numberOfLines={1}>
-                        {item.title}
-                      </Text>
-                      {item.archived ? (
-                        <View style={styles.archivedBadge}>
-                          <Text style={styles.archivedText}>Archived</Text>
-                        </View>
-                      ) : !item.rewardEligible ? (
-                        <View style={styles.archivedBadge}>
-                          <Text style={styles.archivedText}>Stock</Text>
-                        </View>
-                      ) : null}
+              <View style={styles.postInfo}>
+                <View style={styles.postTitleRow}>
+                  <Text style={styles.postTitle} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                  {item.archived ? (
+                    <View style={styles.archivedBadge}>
+                      <Text style={styles.archivedText}>Archived</Text>
                     </View>
+                  ) : !item.rewardEligible ? (
+                    <View style={styles.archivedBadge}>
+                      <Text style={styles.archivedText}>Stock</Text>
+                    </View>
+                  ) : null}
+                </View>
 
-                    <Text style={styles.postMeta}>
-                      {item.qualifiedViews.toLocaleString()} qualified views ·{' '}
-                      {formatIdr(item.simulatedIdr)} simulated
+                <Text style={styles.postMeta}>
+                  {item.qualifiedViews.toLocaleString()} qualified views ·{' '}
+                  {formatIdr(item.simulatedIdr)} simulated
+                </Text>
+
+                {item.rewardEligible && !item.archived ? (
+                  <View style={styles.progressWrap}>
+                    <View style={styles.progressTrack}>
+                      <View style={[styles.progressFill, { width: `${pct}%` }]} />
+                    </View>
+                    <Text style={styles.progressLabel}>
+                      {item.progress}/{item.viewThreshold} to next milestone
                     </Text>
-
-                    {item.rewardEligible && !item.archived ? (
-                      <View style={styles.progressWrap}>
-                        <View style={styles.progressTrack}>
-                          <View style={[styles.progressFill, { width: `${pct}%` }]} />
-                        </View>
-                        <Text style={styles.progressLabel}>
-                          {item.progress}/{item.viewThreshold} to next milestone
-                        </Text>
-                      </View>
-                    ) : null}
                   </View>
+                ) : null}
+              </View>
 
-                  <Lucide name="chevron-right" size={18} color={COLORS.muted} />
-                </Pressable>
-              );
-            })
-          )}
-        </View>
-        {/* End Per-Post Analytics Section */}
-      </ScrollView>
+              <Lucide name="chevron-right" size={18} color={COLORS.muted} />
+            </Pressable>
+          );
+        }}
+      />
+      {/* End Virtualized Creator Posts List */}
     </SafeAreaView>
   );
 };
@@ -391,7 +475,11 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: SPACING.lg,
+    paddingBottom: SPACING.xxl,
+  },
+  headerBlock: {
     gap: SPACING.lg,
+    marginBottom: SPACING.md,
   },
   simBanner: {
     padding: SPACING.md,
@@ -497,9 +585,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.muted,
   },
-  postsSection: {
-    gap: SPACING.md,
-  },
   sectionTitle: {
     fontFamily: FONTS.bold,
     fontSize: 20,
@@ -575,6 +660,29 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.medium,
     fontSize: 12,
     color: COLORS.muted,
+  },
+  footer: {
+    paddingVertical: SPACING.lg,
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  footerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    color: COLORS.muted,
+  },
+  retryPill: {
+    minHeight: 40,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    color: COLORS.surface,
   },
 });
 

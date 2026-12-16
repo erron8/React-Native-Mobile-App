@@ -1,9 +1,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -11,8 +11,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
+import { FlashList } from '@shopify/flash-list';
 import { Lucide } from '@react-native-vector-icons/lucide';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import StatePanel from '../../components/StatePanel';
@@ -59,9 +60,15 @@ const Notifications = () => {
   const { isAuthenticated, accountScope, savePendingIntent } = useAuth();
   const [markingAll, setMarkingAll] = useState(false);
 
-  const notificationsQuery = useQuery({
+  const notificationsQuery = useInfiniteQuery({
     queryKey: [accountScope, 'notifications', 'list'],
-    queryFn: ({ signal }) => api.getNotifications({ limit: 50 }, signal),
+    queryFn: ({ pageParam, signal }) =>
+      api.getNotifications(
+        { limit: 30, cursor: pageParam || undefined },
+        signal
+      ),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage?.nextCursor || undefined,
     enabled: isAuthenticated,
   });
 
@@ -73,10 +80,24 @@ const Notifications = () => {
     }, [isAuthenticated])
   );
 
-  const events = notificationsQuery.data?.data || [];
-  const unreadCount = notificationsQuery.data?.unreadCount || 0;
+  const events = useMemo(() => {
+    const pages = notificationsQuery.data?.pages || [];
+    const seen = new Set();
+    const list = [];
+    for (const page of pages) {
+      for (const item of page?.data || []) {
+        if (item?.id && !seen.has(item.id)) {
+          seen.add(item.id);
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  }, [notificationsQuery.data]);
 
-  const grouped = useMemo(() => {
+  const unreadCount = notificationsQuery.data?.pages?.[0]?.unreadCount || 0;
+
+  const listItems = useMemo(() => {
     const order = ['Today', 'Yesterday', 'Earlier'];
     const map = new Map();
     for (const item of events) {
@@ -84,9 +105,17 @@ const Notifications = () => {
       if (!map.has(groupTitle)) map.set(groupTitle, []);
       map.get(groupTitle).push(item);
     }
-    return order
-      .filter((title) => map.has(title))
-      .map((title) => ({ title, items: map.get(title) }));
+
+    const flattened = [];
+    for (const title of order) {
+      const items = map.get(title);
+      if (!items || items.length === 0) continue;
+      flattened.push({ kind: 'header', id: `group-${title}`, title });
+      for (const item of items) {
+        flattened.push({ kind: 'event', id: item.id, event: item });
+      }
+    }
+    return flattened;
   }, [events]);
 
   const invalidateNotifications = () => {
@@ -142,6 +171,16 @@ const Notifications = () => {
     });
   };
 
+  const handleEndReached = () => {
+    if (
+      notificationsQuery.hasNextPage &&
+      !notificationsQuery.isFetchingNextPage &&
+      !notificationsQuery.isFetchNextPageError
+    ) {
+      notificationsQuery.fetchNextPage();
+    }
+  };
+
   if (!isAuthenticated) {
     return (
       <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
@@ -177,145 +216,187 @@ const Notifications = () => {
     );
   }
 
+  const renderHeader = () => (
+    /* Header Container */
+    <View style={styles.headerRow}>
+      <View style={styles.header}>
+        <Text style={styles.title}>Notifications</Text>
+        <Text style={styles.detail}>
+          {unreadCount > 0
+            ? `${unreadCount} unread ${unreadCount === 1 ? 'update' : 'updates'}`
+            : 'All caught up.'}
+        </Text>
+      </View>
+
+      {unreadCount > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Mark all notifications as read"
+          disabled={markingAll}
+          style={styles.readAllBtn}
+          onPress={handleMarkAllRead}
+        >
+          <Text style={styles.readAllText}>Mark all read</Text>
+        </Pressable>
+      ) : null}
+    </View>
+    /* End Header Container */
+  );
+
+  const renderEmpty = () => {
+    if (notificationsQuery.isLoading) {
+      return <StatePanel compact loading title="Loading activity" />;
+    }
+    if (notificationsQuery.isError) {
+      return (
+        <StatePanel
+          compact
+          icon="wifi-off"
+          title="Could not load notifications"
+          message={notificationsQuery.error?.message || 'Check your connection.'}
+          actionLabel="Retry"
+          onAction={() => notificationsQuery.refetch()}
+        />
+      );
+    }
+    return (
+      <StatePanel
+        compact
+        icon="bell"
+        title="No notifications yet"
+        message="When someone likes or saves your posts, or when you reach a Creator milestone, it will appear here."
+      />
+    );
+  };
+
+  const renderFooter = () => {
+    if (notificationsQuery.isFetchingNextPage) {
+      return (
+        <View style={styles.footer}>
+          <ActivityIndicator size="small" color={COLORS.ink} />
+        </View>
+      );
+    }
+    if (notificationsQuery.isFetchNextPageError) {
+      return (
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>Could not load older notifications.</Text>
+          <Pressable
+            accessibilityRole="button"
+            style={styles.retryPill}
+            onPress={() => notificationsQuery.fetchNextPage()}
+          >
+            <Text style={styles.retryPillText}>Retry</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    return null;
+  };
+
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <ScrollView
+      {/* Virtualized Notifications Feed */}
+      <FlashList
+        data={listItems}
+        keyExtractor={(row) => row.id}
+        getItemType={(row) => row.kind}
+        drawDistance={500}
+        ListHeaderComponent={renderHeader}
+        ListEmptyComponent={renderEmpty}
+        ListFooterComponent={renderFooter}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={0.4}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
-            refreshing={notificationsQuery.isRefetching}
+            refreshing={
+              notificationsQuery.isRefetching &&
+              !notificationsQuery.isFetchingNextPage
+            }
             onRefresh={() => notificationsQuery.refetch()}
             tintColor={COLORS.ink}
           />
         }
-      >
-        {/* Header Container */}
-        <View style={styles.headerRow}>
-          <View style={styles.header}>
-            <Text style={styles.title}>Notifications</Text>
-            <Text style={styles.detail}>
-              {unreadCount > 0
-                ? `${unreadCount} unread ${unreadCount === 1 ? 'update' : 'updates'}`
-                : 'All caught up.'}
-            </Text>
-          </View>
-
-          {unreadCount > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Mark all notifications as read"
-              disabled={markingAll}
-              style={styles.readAllBtn}
-              onPress={handleMarkAllRead}
-            >
-              <Text style={styles.readAllText}>Mark all read</Text>
-            </Pressable>
-          ) : null}
-        </View>
-        {/* End Header Container */}
-
-        {/* Activity Feed Body */}
-        {notificationsQuery.isLoading ? (
-          <StatePanel compact loading title="Loading activity" />
-        ) : notificationsQuery.isError ? (
-          <StatePanel
-            compact
-            icon="wifi-off"
-            title="Could not load notifications"
-            message={notificationsQuery.error?.message || 'Check your connection.'}
-            actionLabel="Retry"
-            onAction={() => notificationsQuery.refetch()}
-          />
-        ) : grouped.length === 0 ? (
-          <StatePanel
-            compact
-            icon="bell"
-            title="No notifications yet"
-            message="When someone likes or saves your posts, or when you reach a Creator milestone, it will appear here."
-          />
-        ) : (
-          grouped.map((group) => (
-            <View key={group.title} style={styles.group}>
-              {/* Group Header */}
+        renderItem={({ item: row }) => {
+          if (row.kind === 'header') {
+            return (
+              /* Group Header */
               <View style={styles.groupHeader}>
-                <Text style={styles.groupTitle}>{group.title}</Text>
+                <Text style={styles.groupTitle}>{row.title}</Text>
                 <View style={styles.divider} />
               </View>
-              {/* End Group Header */}
+              /* End Group Header */
+            );
+          }
 
-              {/* Activity Rows */}
-              {group.items.map((item) => {
-                const isUnread = !item.readAt;
-                return (
-                  <Pressable
-                    key={item.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${formatEventCopy(item)}, ${isUnread ? 'unread' : 'read'}`}
-                    style={[styles.row, isUnread && styles.unreadRow]}
-                    onPress={() => handleOpenEvent(item)}
+          const item = row.event;
+          const isUnread = !item.readAt;
+          return (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${formatEventCopy(item)}, ${isUnread ? 'unread' : 'read'}`}
+              style={[styles.row, isUnread && styles.unreadRow]}
+              onPress={() => handleOpenEvent(item)}
+            >
+              <View style={styles.avatarWrap}>
+                <View
+                  style={[
+                    styles.avatar,
+                    item.type === 'creator_milestone' && styles.milestoneAvatar,
+                  ]}
+                >
+                  {item.type === 'creator_milestone' ? (
+                    <Lucide name="sparkles" size={20} color={COLORS.surface} />
+                  ) : item.actor?.avatarUrl ? (
+                    <Image
+                      source={{ uri: item.actor.avatarUrl }}
+                      recyclingKey={`actor-${item.id}`}
+                      style={styles.avatarImg}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
+                    />
+                  ) : (
+                    <Lucide name="user-round" size={20} color={COLORS.muted} />
+                  )}
+                </View>
+                {isUnread ? <View style={styles.unreadDot} /> : null}
+              </View>
+
+              <View style={styles.rowContent}>
+                <View style={styles.message}>
+                  <Text
+                    style={[
+                      styles.messageTitle,
+                      !isUnread && styles.messageTitleRead,
+                    ]}
                   >
-                    <View style={styles.avatarWrap}>
-                      <View
-                        style={[
-                          styles.avatar,
-                          item.type === 'creator_milestone' && styles.milestoneAvatar,
-                        ]}
-                      >
-                        {item.type === 'creator_milestone' ? (
-                          <Lucide name="sparkles" size={20} color={COLORS.surface} />
-                        ) : item.actor?.avatarUrl ? (
-                          <Image
-                            source={{ uri: item.actor.avatarUrl }}
-                            recyclingKey={`actor-${item.id}`}
-                            style={styles.avatarImg}
-                            contentFit="cover"
-                            cachePolicy="memory-disk"
-                          />
-                        ) : (
-                          <Lucide name="user-round" size={20} color={COLORS.muted} />
-                        )}
-                      </View>
-                      {isUnread ? <View style={styles.unreadDot} /> : null}
-                    </View>
+                    {formatEventCopy(item)}
+                  </Text>
+                  <Text style={styles.metaText}>
+                    {formatRelativeTime(item.createdAt)}
+                    {!item.pinAvailable && item.type !== 'creator_milestone'
+                      ? ' · Post removed'
+                      : ''}
+                  </Text>
+                </View>
 
-                    <View style={styles.rowContent}>
-                      <View style={styles.message}>
-                        <Text
-                          style={[
-                            styles.messageTitle,
-                            !isUnread && styles.messageTitleRead,
-                          ]}
-                        >
-                          {formatEventCopy(item)}
-                        </Text>
-                        <Text style={styles.metaText}>
-                          {formatRelativeTime(item.createdAt)}
-                          {!item.pinAvailable && item.type !== 'creator_milestone'
-                            ? ' · Post removed'
-                            : ''}
-                        </Text>
-                      </View>
-
-                      {item.pinThumbnailUrl ? (
-                        <Image
-                          source={{ uri: item.pinThumbnailUrl }}
-                          recyclingKey={`thumb-${item.id}`}
-                          style={styles.thumbnail}
-                          contentFit="cover"
-                          cachePolicy="memory-disk"
-                        />
-                      ) : null}
-                    </View>
-                  </Pressable>
-                );
-              })}
-              {/* End Activity Rows */}
-            </View>
-          ))
-        )}
-        {/* End Activity Feed Body */}
-      </ScrollView>
+                {item.pinThumbnailUrl ? (
+                  <Image
+                    source={{ uri: item.pinThumbnailUrl }}
+                    recyclingKey={`thumb-${item.id}`}
+                    style={styles.thumbnail}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                  />
+                ) : null}
+              </View>
+            </Pressable>
+          );
+        }}
+      />
+      {/* End Virtualized Notifications Feed */}
     </SafeAreaView>
   );
 };
@@ -332,13 +413,14 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: SPACING.lg,
-    gap: SPACING.lg,
+    paddingBottom: SPACING.xxl,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
     gap: SPACING.sm,
+    marginBottom: SPACING.lg,
   },
   header: {
     flex: 1,
@@ -369,13 +451,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.ink,
   },
-  group: {
-    gap: SPACING.xs,
-  },
   groupHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.sm,
+    marginTop: SPACING.md,
+    marginBottom: SPACING.xs,
   },
   groupTitle: {
     fontFamily: FONTS.bold,
@@ -395,6 +476,7 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
     paddingHorizontal: SPACING.xs,
     borderRadius: RADII.image,
+    marginBottom: 4,
   },
   unreadRow: {
     backgroundColor: COLORS.warm,
@@ -462,6 +544,29 @@ const styles = StyleSheet.create({
     height: 50,
     borderRadius: RADII.image,
     backgroundColor: COLORS.subtle,
+  },
+  footer: {
+    paddingVertical: SPACING.lg,
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  footerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    color: COLORS.muted,
+  },
+  retryPill: {
+    minHeight: 40,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    color: COLORS.surface,
   },
 });
 
