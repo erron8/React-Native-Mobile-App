@@ -302,9 +302,9 @@ const Notifications = () => {
         keyExtractor={(row) => row.id}
         getItemType={(row) => row.kind}
         drawDistance={500}
-        ListHeaderComponent={renderHeader}
-        ListEmptyComponent={renderEmpty}
-        ListFooterComponent={renderFooter}
+        ListHeaderComponent={renderHeader()}
+        ListEmptyComponent={renderEmpty()}
+        ListFooterComponent={renderFooter()}
         onEndReached={handleEndReached}
         onEndReachedThreshold={0.4}
         contentContainerStyle={styles.content}

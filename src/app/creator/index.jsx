@@ -310,9 +310,9 @@ const CreatorStudioScreen = () => {
         data={creatorPins}
         keyExtractor={(item) => item.pinId}
         drawDistance={500}
-        ListHeaderComponent={renderHeader}
-        ListEmptyComponent={renderEmpty}
-        ListFooterComponent={renderFooter}
+        ListHeaderComponent={renderHeader()}
+        ListEmptyComponent={renderEmpty()}
+        ListFooterComponent={renderFooter()}
         onEndReached={handleEndReached}
         onEndReachedThreshold={0.4}
         contentContainerStyle={styles.content}

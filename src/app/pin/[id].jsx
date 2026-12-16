@@ -943,7 +943,7 @@ const PinDetail = () => {
                 layout.span = 2;
               }
             }}
-            ListHeaderComponent={renderDetailHeader}
+            ListHeaderComponent={renderDetailHeader()}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
             scrollEventThrottle={100}

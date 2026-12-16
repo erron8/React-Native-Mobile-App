@@ -347,8 +347,8 @@ const Search = () => {
         keyExtractor={(item) => item.id}
         viewabilityConfig={viewabilityConfigRef.current}
         onViewableItemsChanged={handleViewableItemsChanged}
-        ListHeaderComponent={renderHeader}
-        ListEmptyComponent={renderEmpty}
+        ListHeaderComponent={renderHeader()}
+        ListEmptyComponent={renderEmpty()}
         ListFooterComponent={
           searchQuery.isFetchingNextPage ? (
             <View style={styles.footer}>

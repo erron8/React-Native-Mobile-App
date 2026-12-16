@@ -152,73 +152,76 @@ const Home = () => {
     }
   };
 
-  const renderHeader = () => (
-    <View style={styles.listHeader}>
-      {/* Brand Header Container */}
-      <View style={styles.header}>
-        <View style={styles.logoFrame}>
-          <Image
-            source={folioLogo}
-            style={styles.logoImage}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-          />
-        </View>
+  const headerElement = useMemo(
+    () => (
+      <View style={styles.listHeader}>
+        {/* Brand Header Container */}
+        <View style={styles.header}>
+          <View style={styles.logoFrame}>
+            <Image
+              source={folioLogo}
+              style={styles.logoImage}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+            />
+          </View>
 
-        <View style={styles.profileText}>
-          <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
-            {user ? user.displayName : 'Folio'}
-          </Text>
-          <Text style={styles.subtitle} numberOfLines={1}>
-            {user ? `@${user.username}` : 'Visual discovery & collections'}
-          </Text>
+          <View style={styles.profileText}>
+            <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
+              {user ? user.displayName : 'Folio'}
+            </Text>
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {user ? `@${user.username}` : 'Visual discovery & collections'}
+            </Text>
+          </View>
         </View>
-      </View>
-      {/* End Brand Header Container */}
+        {/* End Brand Header Container */}
 
-      {/* Session Recovery Notice */}
-      {restoreError ? (
-        <View style={styles.noticeBanner}>
-          <Text style={styles.noticeText}>{restoreError}</Text>
-          <Pressable
-            accessibilityRole="button"
-            style={styles.noticeButton}
-            onPress={restoreSession}
-          >
-            <Text style={styles.noticeButtonText}>Retry</Text>
-          </Pressable>
-        </View>
-      ) : null}
-      {/* End Session Recovery Notice */}
-
-      {/* Category Container */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.categoryRow}
-      >
-        {categories.map((category) => {
-          const isSelected = selectedCategoryId === category.id;
-          return (
+        {/* Session Recovery Notice */}
+        {restoreError ? (
+          <View style={styles.noticeBanner}>
+            <Text style={styles.noticeText}>{restoreError}</Text>
             <Pressable
-              key={category.id || 'for-you'}
               accessibilityRole="button"
-              accessibilityState={{ selected: isSelected }}
-              style={[styles.chip, isSelected && styles.selectedChip]}
-              onPress={() => setSelectedCategoryId(category.id)}
+              style={styles.noticeButton}
+              onPress={restoreSession}
             >
-              <Text
-                numberOfLines={1}
-                style={[styles.chipLabel, isSelected && styles.selectedChipLabel]}
-              >
-                {category.name}
-              </Text>
+              <Text style={styles.noticeButtonText}>Retry</Text>
             </Pressable>
-          );
-        })}
-      </ScrollView>
-      {/* End Category Container */}
-    </View>
+          </View>
+        ) : null}
+        {/* End Session Recovery Notice */}
+
+        {/* Category Container */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.categoryRow}
+        >
+          {categories.map((category) => {
+            const isSelected = selectedCategoryId === category.id;
+            return (
+              <Pressable
+                key={category.id || 'for-you'}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                style={[styles.chip, isSelected && styles.selectedChip]}
+                onPress={() => setSelectedCategoryId(category.id)}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[styles.chipLabel, isSelected && styles.selectedChipLabel]}
+                >
+                  {category.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+        {/* End Category Container */}
+      </View>
+    ),
+    [user, restoreError, restoreSession, categories, selectedCategoryId]
   );
 
   const renderFooter = () => {
@@ -307,9 +310,9 @@ const Home = () => {
         keyExtractor={(item) => item.id}
         viewabilityConfig={viewabilityConfigRef.current}
         onViewableItemsChanged={handleViewableItemsChanged}
-        ListHeaderComponent={renderHeader}
-        ListEmptyComponent={renderEmpty}
-        ListFooterComponent={renderFooter}
+        ListHeaderComponent={headerElement}
+        ListEmptyComponent={renderEmpty()}
+        ListFooterComponent={renderFooter()}
         contentContainerStyle={styles.listContent}
         onEndReached={handleEndReached}
         onEndReachedThreshold={0.4}
