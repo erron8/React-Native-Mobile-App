@@ -1,9 +1,18 @@
-import { Alert, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { useMemo } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { Lucide } from '@react-native-vector-icons/lucide';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import PinCard from '../../components/PinCard';
@@ -17,15 +26,45 @@ const BoardDetailScreen = () => {
   const queryClient = useQueryClient();
   const { user, accountScope } = useAuth();
 
-  const boardQuery = useQuery({
+  const boardQuery = useInfiniteQuery({
     queryKey: [accountScope, 'boardDetail', boardId],
-    queryFn: ({ signal }) => api.getBoardDetail(boardId, { limit: 50 }, signal),
+    queryFn: ({ pageParam, signal }) =>
+      api.getBoardDetail(
+        boardId,
+        { limit: 20, cursor: pageParam || undefined },
+        signal
+      ),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage?.data?.nextCursor || undefined,
     enabled: Boolean(boardId),
   });
 
-  const board = boardQuery.data?.data?.board || null;
-  const pins = boardQuery.data?.data?.pins || [];
+  const board = boardQuery.data?.pages?.[0]?.data?.board || null;
+  const pins = useMemo(() => {
+    const pages = boardQuery.data?.pages || [];
+    const seen = new Set();
+    const list = [];
+    for (const page of pages) {
+      for (const pin of page?.data?.pins || []) {
+        if (pin?.id && !seen.has(pin.id)) {
+          seen.add(pin.id);
+          list.push(pin);
+        }
+      }
+    }
+    return list;
+  }, [boardQuery.data]);
   const isOwner = Boolean(user && board && board.ownerId === user.id);
+
+  const handleEndReached = () => {
+    if (
+      boardQuery.hasNextPage &&
+      !boardQuery.isFetchingNextPage &&
+      !boardQuery.isFetchNextPageError
+    ) {
+      boardQuery.fetchNextPage();
+    }
+  };
 
   const handleRemovePin = (pin) => {
     Alert.alert(
@@ -121,10 +160,32 @@ const BoardDetailScreen = () => {
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
-              refreshing={boardQuery.isRefetching}
+              refreshing={
+                boardQuery.isRefetching && !boardQuery.isFetchingNextPage
+              }
               onRefresh={() => boardQuery.refetch()}
               tintColor={COLORS.ink}
             />
+          }
+          onEndReached={handleEndReached}
+          onEndReachedThreshold={0.4}
+          ListFooterComponent={
+            boardQuery.isFetchingNextPage ? (
+              <View style={styles.footer}>
+                <ActivityIndicator size="small" color={COLORS.ink} />
+              </View>
+            ) : boardQuery.isFetchNextPageError ? (
+              <View style={styles.footer}>
+                <Text style={styles.footerText}>Could not load more pins.</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.retryPill}
+                  onPress={() => boardQuery.fetchNextPage()}
+                >
+                  <Text style={styles.retryPillText}>Retry</Text>
+                </Pressable>
+              </View>
+            ) : null
           }
           ListHeaderComponent={
             <View style={styles.meta}>
@@ -262,6 +323,29 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.muted,
     textDecorationLine: 'underline',
+  },
+  footer: {
+    paddingVertical: SPACING.lg,
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  footerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    color: COLORS.muted,
+  },
+  retryPill: {
+    minHeight: 40,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    color: COLORS.surface,
   },
 });
 

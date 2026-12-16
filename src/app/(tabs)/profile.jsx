@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Pressable,
   RefreshControl,
@@ -13,7 +14,7 @@ import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { FlashList } from '@shopify/flash-list';
 import { Lucide } from '@react-native-vector-icons/lucide';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import BoardCard from '../../components/BoardCard';
@@ -43,21 +44,38 @@ const Profile = () => {
 
   const [activeSegment, setActiveSegment] = useState('boards');
 
-  const boardsQuery = useQuery({
+  const boardsQuery = useInfiniteQuery({
     queryKey: [accountScope, 'userBoards', user?.id],
-    queryFn: ({ signal }) => api.getUserBoards(user.id, { limit: 50 }, signal),
+    queryFn: ({ pageParam, signal }) =>
+      api.getUserBoards(
+        user.id,
+        { limit: 20, cursor: pageParam || undefined },
+        signal
+      ),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage?.nextCursor || undefined,
     enabled: isAuthenticated && Boolean(user?.id),
   });
 
-  const savedQuery = useQuery({
+  const savedQuery = useInfiniteQuery({
     queryKey: [accountScope, 'savedPins'],
-    queryFn: ({ signal }) => api.getSavedPins({ limit: 50 }, signal),
+    queryFn: ({ pageParam, signal }) =>
+      api.getSavedPins({ limit: 20, cursor: pageParam || undefined }, signal),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage?.nextCursor || undefined,
     enabled: isAuthenticated && activeSegment === 'saved',
   });
 
-  const createdQuery = useQuery({
+  const createdQuery = useInfiniteQuery({
     queryKey: [accountScope, 'userPins', user?.id],
-    queryFn: ({ signal }) => api.getUserPins(user.id, { limit: 50 }, signal),
+    queryFn: ({ pageParam, signal }) =>
+      api.getUserPins(
+        user.id,
+        { limit: 20, cursor: pageParam || undefined },
+        signal
+      ),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage?.nextCursor || undefined,
     enabled: isAuthenticated && Boolean(user?.id) && activeSegment === 'created',
   });
 
@@ -140,9 +158,39 @@ const Profile = () => {
     );
   }
 
-  const boards = boardsQuery.data?.data || [];
-  const savedPins = savedQuery.data?.data || [];
-  const createdPins = createdQuery.data?.data || [];
+  const dedupePages = (pages = []) => {
+    const seen = new Set();
+    const list = [];
+    for (const page of pages) {
+      for (const item of page?.data || []) {
+        if (item?.id && !seen.has(item.id)) {
+          seen.add(item.id);
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  };
+
+  const boards = useMemo(
+    () => dedupePages(boardsQuery.data?.pages),
+    [boardsQuery.data]
+  );
+  const savedPins = useMemo(
+    () => dedupePages(savedQuery.data?.pages),
+    [savedQuery.data]
+  );
+  const createdPins = useMemo(
+    () => dedupePages(createdQuery.data?.pages),
+    [createdQuery.data]
+  );
+
+  const activeQuery =
+    activeSegment === 'boards'
+      ? boardsQuery
+      : activeSegment === 'saved'
+        ? savedQuery
+        : createdQuery;
 
   const activeData =
     activeSegment === 'boards'
@@ -152,9 +200,44 @@ const Profile = () => {
         : createdPins;
 
   const isRefreshing =
-    boardsQuery.isRefetching ||
-    savedQuery.isRefetching ||
-    createdQuery.isRefetching;
+    (boardsQuery.isRefetching && !boardsQuery.isFetchingNextPage) ||
+    (savedQuery.isRefetching && !savedQuery.isFetchingNextPage) ||
+    (createdQuery.isRefetching && !createdQuery.isFetchingNextPage);
+
+  const handleEndReached = () => {
+    if (
+      activeQuery.hasNextPage &&
+      !activeQuery.isFetchingNextPage &&
+      !activeQuery.isFetchNextPageError
+    ) {
+      activeQuery.fetchNextPage();
+    }
+  };
+
+  const renderFooter = () => {
+    if (activeQuery.isFetchingNextPage) {
+      return (
+        <View style={styles.footer}>
+          <ActivityIndicator size="small" color={COLORS.ink} />
+        </View>
+      );
+    }
+    if (activeQuery.isFetchNextPageError) {
+      return (
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>Could not load more items.</Text>
+          <Pressable
+            accessibilityRole="button"
+            style={styles.retryPill}
+            onPress={() => activeQuery.fetchNextPage()}
+          >
+            <Text style={styles.retryPillText}>Retry</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    return null;
+  };
 
   const renderHeader = () => (
     <View style={styles.headerWrapper}>
@@ -259,7 +342,9 @@ const Profile = () => {
       {activeSegment === 'boards' ? (
         <View style={styles.boardsHeader}>
           <Text style={styles.sectionTitle}>
-            {boards.length} {boards.length === 1 ? 'board' : 'boards'}
+            {boardsQuery.hasNextPage
+              ? `${boards.length}+ boards`
+              : `${boards.length} ${boards.length === 1 ? 'board' : 'boards'}`}
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -363,6 +448,9 @@ const Profile = () => {
         keyExtractor={(item) => item.id}
         ListHeaderComponent={renderHeader}
         ListEmptyComponent={renderEmpty}
+        ListFooterComponent={renderFooter}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={0.4}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -611,6 +699,29 @@ const styles = StyleSheet.create({
   },
   boardItemWrap: {
     marginBottom: SPACING.md,
+  },
+  footer: {
+    paddingVertical: SPACING.lg,
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  footerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    color: COLORS.muted,
+  },
+  retryPill: {
+    minHeight: 40,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    color: COLORS.surface,
   },
 });
 

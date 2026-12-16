@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Lucide } from '@react-native-vector-icons/lucide';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { COLORS, FONTS, RADII, SPACING } from '../constants/theme';
@@ -55,14 +55,46 @@ const BoardPickerSheet = ({
     }
   }, [visible]);
 
-  const boardsQuery = useQuery({
+  const boardsQuery = useInfiniteQuery({
     queryKey: [accountScope, 'ownedBoards', debouncedQ],
-    queryFn: ({ signal }) =>
-      api.getOwnedBoards({ q: debouncedQ || undefined, limit: 50 }, signal),
+    queryFn: ({ pageParam, signal }) =>
+      api.getOwnedBoards(
+        {
+          q: debouncedQ || undefined,
+          limit: 20,
+          cursor: pageParam || undefined,
+        },
+        signal
+      ),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage?.nextCursor || undefined,
     enabled: visible && isAuthenticated,
   });
 
-  const boards = boardsQuery.data?.data || [];
+  const boards = useMemo(() => {
+    const pages = boardsQuery.data?.pages || [];
+    const seen = new Set();
+    const list = [];
+    for (const page of pages) {
+      for (const board of page?.data || []) {
+        if (board?.id && !seen.has(board.id)) {
+          seen.add(board.id);
+          list.push(board);
+        }
+      }
+    }
+    return list;
+  }, [boardsQuery.data]);
+
+  const handleEndReached = () => {
+    if (
+      boardsQuery.hasNextPage &&
+      !boardsQuery.isFetchingNextPage &&
+      !boardsQuery.isFetchNextPageError
+    ) {
+      boardsQuery.fetchNextPage();
+    }
+  };
 
   const handleBoardPress = async (board) => {
     if (busyBoardId) return;
@@ -232,6 +264,28 @@ const BoardPickerSheet = ({
                   keyExtractor={(item) => item.id}
                   style={styles.boardList}
                   keyboardShouldPersistTaps="handled"
+                  onEndReached={handleEndReached}
+                  onEndReachedThreshold={0.4}
+                  ListFooterComponent={
+                    boardsQuery.isFetchingNextPage ? (
+                      <View style={styles.footer}>
+                        <ActivityIndicator size="small" color={COLORS.ink} />
+                      </View>
+                    ) : boardsQuery.isFetchNextPageError ? (
+                      <View style={styles.footer}>
+                        <Text style={styles.helperText}>
+                          Could not load more boards.
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          style={styles.retryBtn}
+                          onPress={() => boardsQuery.fetchNextPage()}
+                        >
+                          <Text style={styles.retryBtnText}>Retry</Text>
+                        </Pressable>
+                      </View>
+                    ) : null
+                  }
                   ListEmptyComponent={
                     <View style={styles.centered}>
                       <Text style={styles.helperText}>
@@ -552,6 +606,11 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bold,
     fontSize: 14,
     color: COLORS.surface,
+  },
+  footer: {
+    paddingVertical: SPACING.md,
+    alignItems: 'center',
+    gap: SPACING.xs,
   },
 });
 

@@ -1,11 +1,18 @@
-import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { FlashList } from '@shopify/flash-list';
 import { Lucide } from '@react-native-vector-icons/lucide';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import PinCard from '../../components/PinCard';
@@ -32,22 +39,61 @@ const PublicCreatorScreen = () => {
     enabled: Boolean(targetUserId),
   });
 
-  const pinsQuery = useQuery({
+  const pinsQuery = useInfiniteQuery({
     queryKey: [accountScope, 'userPins', targetUserId],
-    queryFn: ({ signal }) => api.getUserPins(targetUserId, { limit: 50 }, signal),
+    queryFn: ({ pageParam, signal }) =>
+      api.getUserPins(
+        targetUserId,
+        { limit: 20, cursor: pageParam || undefined },
+        signal
+      ),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage?.nextCursor || undefined,
     enabled: Boolean(targetUserId) && segment === 'created',
   });
 
-  const boardsQuery = useQuery({
+  const boardsQuery = useInfiniteQuery({
     queryKey: [accountScope, 'userBoards', targetUserId],
-    queryFn: ({ signal }) => api.getUserBoards(targetUserId, { limit: 50 }, signal),
+    queryFn: ({ pageParam, signal }) =>
+      api.getUserBoards(
+        targetUserId,
+        { limit: 20, cursor: pageParam || undefined },
+        signal
+      ),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage?.nextCursor || undefined,
     enabled: Boolean(targetUserId) && segment === 'boards',
   });
 
+  const dedupePages = (pages = []) => {
+    const seen = new Set();
+    const list = [];
+    for (const page of pages) {
+      for (const item of page?.data || []) {
+        if (item?.id && !seen.has(item.id)) {
+          seen.add(item.id);
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  };
+
   const creator = userQuery.data?.data || null;
-  const pins = pinsQuery.data?.data || [];
-  const boards = boardsQuery.data?.data || [];
+  const pins = useMemo(() => dedupePages(pinsQuery.data?.pages), [pinsQuery.data]);
+  const boards = useMemo(() => dedupePages(boardsQuery.data?.pages), [boardsQuery.data]);
+  const activeQuery = segment === 'created' ? pinsQuery : boardsQuery;
   const activeData = segment === 'created' ? pins : boards;
+
+  const handleEndReached = () => {
+    if (
+      activeQuery.hasNextPage &&
+      !activeQuery.isFetchingNextPage &&
+      !activeQuery.isFetchNextPageError
+    ) {
+      activeQuery.fetchNextPage();
+    }
+  };
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
@@ -153,14 +199,60 @@ const PublicCreatorScreen = () => {
             segment === 'created' ? (
               pinsQuery.isLoading ? (
                 <StatePanel loading title="Loading photographs" />
+              ) : pinsQuery.isError ? (
+                <StatePanel
+                  icon="wifi-off"
+                  title="Could not load photographs"
+                  actionLabel="Retry"
+                  onAction={() => pinsQuery.refetch()}
+                />
               ) : (
                 <StatePanel icon="image" title="No published pins yet" />
               )
             ) : boardsQuery.isLoading ? (
               <StatePanel loading title="Loading public boards" />
+            ) : boardsQuery.isError ? (
+              <StatePanel
+                icon="wifi-off"
+                title="Could not load public boards"
+                actionLabel="Retry"
+                onAction={() => boardsQuery.refetch()}
+              />
             ) : (
               <StatePanel icon="folder" title="No public boards" />
             )
+          }
+          ListFooterComponent={
+            activeQuery.isFetchingNextPage ? (
+              <View style={styles.footer}>
+                <ActivityIndicator size="small" color={COLORS.ink} />
+              </View>
+            ) : activeQuery.isFetchNextPageError ? (
+              <View style={styles.footer}>
+                <Text style={styles.footerText}>Could not load more items.</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.retryPill}
+                  onPress={() => activeQuery.fetchNextPage()}
+                >
+                  <Text style={styles.retryPillText}>Retry</Text>
+                </Pressable>
+              </View>
+            ) : null
+          }
+          onEndReached={handleEndReached}
+          onEndReachedThreshold={0.4}
+          refreshControl={
+            <RefreshControl
+              refreshing={
+                activeQuery.isRefetching && !activeQuery.isFetchingNextPage
+              }
+              onRefresh={() => {
+                userQuery.refetch();
+                activeQuery.refetch();
+              }}
+              tintColor={COLORS.ink}
+            />
           }
           renderItem={({ item, index }) => (
             <View
@@ -294,6 +386,29 @@ const styles = StyleSheet.create({
   },
   boardItemWrap: {
     marginBottom: SPACING.md,
+  },
+  footer: {
+    paddingVertical: SPACING.lg,
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  footerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    color: COLORS.muted,
+  },
+  retryPill: {
+    minHeight: 40,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    color: COLORS.surface,
   },
 });
 
