@@ -11,6 +11,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -23,6 +24,7 @@ import { Lucide } from '@react-native-vector-icons/lucide';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api, buildSharePinUrl, getApiToken } from '../../services/api';
+import { isPhotoQualifiedVisible } from '../../utils/viewVisibility';
 import PinCard from '../../components/PinCard';
 import StatePanel from '../../components/StatePanel';
 import FullscreenPhotoModal from '../../components/FullscreenPhotoModal';
@@ -65,14 +67,21 @@ const PinDetail = () => {
   const [reportBusy, setReportBusy] = useState(false);
   const [likeBusy, setLikeBusy] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const [toast, setToast] = useState(null);
   const [imageReady, setImageReady] = useState(false);
-  const [photoVisibleEnough, setPhotoVisibleEnough] = useState(true);
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
+  const [imageRetryCount, setImageRetryCount] = useState(0);
+  const [photoVisibleEnough, setPhotoVisibleEnough] = useState(false);
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
 
   const viewSentRef = useRef(false);
   const resumedRef = useRef(false);
   const downloadAbortRef = useRef(null);
+  const listViewportRef = useRef(null);
+  const photoFrameRef = useRef(null);
+  const viewportRectRef = useRef(null);
+  const activePinIdentityRef = useRef('');
 
   useEffect(() => {
     return () => {
@@ -100,8 +109,53 @@ const PinDetail = () => {
   const savedBoardIds = pin?.savedBoardIds || [];
   const isSaved = savedBoardIds.length > 0;
   const primaryImage = pin?.images?.[0] || null;
+  const detailImageUri =
+    primaryImage?.mediumUrl || primaryImage?.url || null;
+  const detailPlaceholderUri =
+    primaryImage?.thumbnailUrl || primaryImage?.tinyPreview || null;
+  const currentImageIdentity = `${accountScope}:${pinId || ''}:${detailImageUri || ''}:${imageRetryCount}`;
+  activePinIdentityRef.current = currentImageIdentity;
+
   const hasOverlayOpen =
     fullscreenVisible || boardPickerVisible || optionsVisible || reportVisible;
+
+  const measurePhotoVisibility = useCallback(() => {
+    const photoNode = photoFrameRef.current;
+    const viewportNode = listViewportRef.current;
+    if (!photoNode || typeof photoNode.measureInWindow !== 'function') {
+      return;
+    }
+
+    const evaluateWithViewport = (viewportRect) => {
+      if (!photoFrameRef.current) return;
+      photoFrameRef.current.measureInWindow((_px, py, _pw, ph) => {
+        if (!Number.isFinite(py) || !Number.isFinite(ph) || ph <= 0) {
+          setPhotoVisibleEnough(false);
+          return;
+        }
+        const qualified = isPhotoQualifiedVisible(
+          { y: py, height: ph },
+          viewportRect,
+          0.5
+        );
+        setPhotoVisibleEnough((prev) => (prev === qualified ? prev : qualified));
+      });
+    };
+
+    if (viewportNode && typeof viewportNode.measureInWindow === 'function') {
+      viewportNode.measureInWindow((_vx, vy, _vw, vh) => {
+        if (Number.isFinite(vy) && Number.isFinite(vh) && vh > 0) {
+          const rect = { top: vy, bottom: vy + vh };
+          viewportRectRef.current = rect;
+          evaluateWithViewport(rect);
+        } else if (viewportRectRef.current) {
+          evaluateWithViewport(viewportRectRef.current);
+        }
+      });
+    } else if (viewportRectRef.current) {
+      evaluateWithViewport(viewportRectRef.current);
+    }
+  }, []);
 
   const showToast = useCallback((nextToast) => {
     setToast(nextToast);
@@ -121,12 +175,32 @@ const PinDetail = () => {
     return () => sub.remove();
   }, []);
 
-  // Reset per-pin local view state when navigating between pins
+  // Reset per-pin local view state when navigating between pins or switching accounts
   useEffect(() => {
     viewSentRef.current = false;
     setImageReady(false);
-    setPhotoVisibleEnough(true);
+    setImageLoadFailed(false);
+    setImageRetryCount(0);
+    setPhotoVisibleEnough(false);
   }, [pinId, accountScope]);
+
+  // Re-measure photo visibility on layout, focus, viewport size, or image load changes
+  useEffect(() => {
+    if (!pin || !isFocused || !appActive || hasOverlayOpen) return undefined;
+    const frameId = requestAnimationFrame(() => {
+      measurePhotoVisibility();
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [
+    pin,
+    isFocused,
+    appActive,
+    hasOverlayOpen,
+    imageReady,
+    windowHeight,
+    windowWidth,
+    measurePhotoVisibility,
+  ]);
 
   // Creator Program 3-second continuous qualified view tracking
   useEffect(() => {
@@ -138,6 +212,7 @@ const PinDetail = () => {
       !isFocused ||
       !appActive ||
       !imageReady ||
+      imageLoadFailed ||
       !photoVisibleEnough ||
       hasOverlayOpen ||
       viewSentRef.current
@@ -182,6 +257,7 @@ const PinDetail = () => {
     isFocused,
     appActive,
     imageReady,
+    imageLoadFailed,
     photoVisibleEnough,
     hasOverlayOpen,
   ]);
@@ -523,64 +599,118 @@ const PinDetail = () => {
   const discoverPins = relatedQuery.data?.data?.discover || [];
 
   const suggestionItems = useMemo(() => {
-    const combined = [];
+    const rows = [];
     const seen = new Set();
+
+    const uniqueRelated = [];
     for (const item of relatedPins) {
-      if (!seen.has(item.id)) {
+      if (item?.id && !seen.has(item.id)) {
         seen.add(item.id);
-        combined.push(item);
+        uniqueRelated.push(item);
       }
     }
+
+    const uniqueDiscover = [];
     for (const item of discoverPins) {
-      if (!seen.has(item.id)) {
+      if (item?.id && !seen.has(item.id)) {
         seen.add(item.id);
-        combined.push(item);
+        uniqueDiscover.push(item);
       }
     }
-    return combined;
+
+    if (uniqueRelated.length > 0) {
+      rows.push({
+        kind: 'heading',
+        id: 'heading-related',
+        title: 'More to explore',
+      });
+      uniqueRelated.forEach((item, colIndex) => {
+        rows.push({ kind: 'pin', id: item.id, pin: item, colIndex });
+      });
+    }
+
+    if (uniqueDiscover.length > 0) {
+      rows.push({
+        kind: 'heading',
+        id: 'heading-discover',
+        title: 'More to discover',
+      });
+      uniqueDiscover.forEach((item, colIndex) => {
+        rows.push({ kind: 'pin', id: item.id, pin: item, colIndex });
+      });
+    }
+
+    return rows;
   }, [relatedPins, discoverPins]);
-
-  const detailHeaderLabel =
-    relatedPins.length > 0
-      ? 'More to explore'
-      : discoverPins.length > 0
-        ? 'More to discover'
-        : null;
-
-  const detailImageUri =
-    primaryImage?.mediumUrl || primaryImage?.url || null;
-  const detailPlaceholderUri =
-    primaryImage?.thumbnailUrl || primaryImage?.tinyPreview || null;
 
   const renderDetailHeader = () => (
     <View style={styles.detailHeader}>
       {/* Main 5:8 Cover Photo Container */}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Open full uncropped photo of ${pin.title}`}
-        style={styles.photoContainer}
-        onPress={() => setFullscreenVisible(true)}
+      <View
+        ref={photoFrameRef}
+        collapsable={false}
+        onLayout={measurePhotoVisibility}
       >
-        {detailImageUri ? (
-          <Image
-            source={{ uri: detailImageUri }}
-            placeholder={
-              detailPlaceholderUri ? { uri: detailPlaceholderUri } : undefined
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Open full uncropped photo of ${pin.title}`}
+          style={styles.photoContainer}
+          onPress={() => {
+            if (!imageLoadFailed) {
+              setFullscreenVisible(true);
             }
-            placeholderContentFit="cover"
-            recyclingKey={pin.id}
-            style={styles.photo}
-            contentFit="cover"
-            transition={150}
-            cachePolicy="memory-disk"
-            priority="high"
-            onLoad={() => setImageReady(true)}
-          />
-        ) : null}
-        <View style={styles.expandBadge}>
-          <Lucide name="maximize-2" size={16} color={COLORS.surface} />
-        </View>
-      </Pressable>
+          }}
+        >
+          {imageLoadFailed ? (
+            <View style={styles.photoErrorWrap}>
+              <Lucide name="image-off" size={28} color={COLORS.muted} />
+              <Text style={styles.photoErrorText}>Could not load photograph.</Text>
+              <Pressable
+                accessibilityRole="button"
+                style={styles.photoRetryBtn}
+                onPress={() => {
+                  setImageLoadFailed(false);
+                  setImageReady(false);
+                  setImageRetryCount((c) => c + 1);
+                }}
+              >
+                <Text style={styles.photoRetryText}>Retry photo</Text>
+              </Pressable>
+            </View>
+          ) : detailImageUri ? (
+            <Image
+              key={currentImageIdentity}
+              source={{ uri: detailImageUri }}
+              placeholder={
+                detailPlaceholderUri ? { uri: detailPlaceholderUri } : undefined
+              }
+              placeholderContentFit="cover"
+              recyclingKey={pin.id}
+              style={styles.photo}
+              contentFit="cover"
+              transition={150}
+              cachePolicy="memory-disk"
+              priority="high"
+              onLoad={() => {
+                if (activePinIdentityRef.current !== currentImageIdentity) return;
+                setImageLoadFailed(false);
+                setImageReady(true);
+                measurePhotoVisibility();
+              }}
+              onError={() => {
+                if (activePinIdentityRef.current !== currentImageIdentity) return;
+                setImageReady(false);
+                setImageLoadFailed(true);
+              }}
+            />
+          ) : null}
+          {!imageLoadFailed ? (
+            <View style={styles.expandBadge}>
+              <Lucide name="maximize-2" size={16} color={COLORS.surface} />
+            </View>
+          ) : null}
+        </Pressable>
+      </View>
       {/* End Main 5:8 Cover Photo Container */}
 
       {/* Action Row Container */}
@@ -727,23 +857,23 @@ const PinDetail = () => {
       </View>
       {/* End Pin Info Container */}
 
-      {/* Related Section Heading */}
-      <View style={styles.relatedSection}>
-        {relatedQuery.isLoading ? (
-          <ActivityIndicator color={COLORS.ink} style={styles.relatedLoader} />
-        ) : relatedQuery.isError ? (
-          <StatePanel
-            compact
-            icon="refresh-cw"
-            title="Could not load related ideas"
-            actionLabel="Retry"
-            onAction={() => relatedQuery.refetch()}
-          />
-        ) : detailHeaderLabel ? (
-          <Text style={styles.sectionTitle}>{detailHeaderLabel}</Text>
-        ) : null}
-      </View>
-      {/* End Related Section Heading */}
+      {/* Related Status Feedback */}
+      {relatedQuery.isLoading || relatedQuery.isError ? (
+        <View style={styles.relatedSection}>
+          {relatedQuery.isLoading ? (
+            <ActivityIndicator color={COLORS.ink} style={styles.relatedLoader} />
+          ) : (
+            <StatePanel
+              compact
+              icon="refresh-cw"
+              title="Could not load related ideas"
+              actionLabel="Retry"
+              onAction={() => relatedQuery.refetch()}
+            />
+          )}
+        </View>
+      ) : null}
+      {/* End Related Status Feedback */}
     </View>
   );
 
@@ -795,35 +925,58 @@ const PinDetail = () => {
           />
         </View>
       ) : (
-        <FlashList
-          data={suggestionItems}
-          masonry
-          numColumns={2}
-          drawDistance={450}
-          keyExtractor={(item) => item.id}
-          ListHeaderComponent={renderDetailHeader}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          scrollEventThrottle={120}
-          onScroll={(e) => {
-            const offsetY = e.nativeEvent.contentOffset.y;
-            setPhotoVisibleEnough(offsetY < 260);
-          }}
-          renderItem={({ item, index }) => (
-            <View
-              style={
-                index % 2 === 0 ? styles.leftColumnItem : styles.rightColumnItem
+        <View
+          ref={listViewportRef}
+          collapsable={false}
+          style={styles.flex}
+          onLayout={measurePhotoVisibility}
+        >
+          <FlashList
+            data={suggestionItems}
+            masonry
+            numColumns={2}
+            drawDistance={450}
+            keyExtractor={(item) => item.id}
+            getItemType={(item) => item.kind}
+            overrideItemLayout={(layout, item) => {
+              if (item.kind === 'heading') {
+                layout.span = 2;
               }
-            >
-              <PinCard
-                pin={item}
-                onPress={(p) =>
-                  router.push({ pathname: '/pin/[id]', params: { id: p.id } })
-                }
-              />
-            </View>
-          )}
-        />
+            }}
+            ListHeaderComponent={renderDetailHeader}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+            scrollEventThrottle={100}
+            onScroll={measurePhotoVisibility}
+            onScrollEndDrag={measurePhotoVisibility}
+            onMomentumScrollEnd={measurePhotoVisibility}
+            renderItem={({ item }) => {
+              if (item.kind === 'heading') {
+                return (
+                  <View style={styles.suggestionHeadingWrap}>
+                    <Text style={styles.sectionTitle}>{item.title}</Text>
+                  </View>
+                );
+              }
+              return (
+                <View
+                  style={
+                    item.colIndex % 2 === 0
+                      ? styles.leftColumnItem
+                      : styles.rightColumnItem
+                  }
+                >
+                  <PinCard
+                    pin={item.pin}
+                    onPress={(p) =>
+                      router.push({ pathname: '/pin/[id]', params: { id: p.id } })
+                    }
+                  />
+                </View>
+              );
+            }}
+          />
+        </View>
       )}
 
       {/* Feedback Toast */}
@@ -1073,6 +1226,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.surface,
   },
+  flex: {
+    flex: 1,
+  },
   centered: {
     flex: 1,
     justifyContent: 'center',
@@ -1083,8 +1239,39 @@ const styles = StyleSheet.create({
   detailHeader: {
     paddingHorizontal: SPACING.lg,
     paddingTop: SPACING.lg,
-    paddingBottom: SPACING.md,
+    paddingBottom: SPACING.xs,
     gap: SPACING.md,
+  },
+  suggestionHeadingWrap: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.md,
+    paddingBottom: SPACING.sm,
+  },
+  photoErrorWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: SPACING.lg,
+    gap: SPACING.sm,
+    backgroundColor: COLORS.warm,
+  },
+  photoErrorText: {
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    color: COLORS.muted,
+  },
+  photoRetryBtn: {
+    minHeight: 40,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoRetryText: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    color: COLORS.surface,
   },
   leftColumnItem: {
     paddingLeft: SPACING.lg,
