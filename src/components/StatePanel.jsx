@@ -86,6 +86,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.divider,
   },
   title: {
+    alignSelf: 'stretch',
     fontFamily: FONTS.bold,
     fontSize: 17,
     lineHeight: 22,
@@ -93,6 +94,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   message: {
+    alignSelf: 'stretch',
     fontFamily: FONTS.medium,
     fontSize: 14,
     lineHeight: 20,

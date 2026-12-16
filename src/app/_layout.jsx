@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -28,11 +29,15 @@ const RootLayout = () => {
       })
   );
 
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     DMSerifDisplay_400Regular,
     DMSans_500Medium,
     DMSans_700Bold,
   });
+
+  if (!fontsLoaded && !fontError) {
+    return <View style={styles.splashFill} />;
+  }
 
   const sharedHeaderOptions = {
     headerTransparent: false,
@@ -74,5 +79,12 @@ const RootLayout = () => {
     </SafeAreaProvider>
   );
 };
+
+const styles = StyleSheet.create({
+  splashFill: {
+    flex: 1,
+    backgroundColor: COLORS.surface,
+  },
+});
 
 export default RootLayout;
