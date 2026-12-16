@@ -48,11 +48,16 @@ test('T07 & T08: feed pagination returns distinct IDs across pages, filters cate
 
     const img = detailRes.body.data.images[0];
     assert.ok(img.tinyUrl && img.smallUrl && img.thumbnailUrl && img.mediumUrl && img.url);
+    assert.ok(img.revision && img.revision !== '1');
+    assert.ok(img.thumbnailUrl.includes(`?v=${img.revision}`));
     assert.ok(img.tinyPreview && img.tinyPreview.startsWith('data:image/webp;base64,'));
 
     const variantSizes = {};
     for (const variant of ['tiny', 'small', 'thumb', 'medium', 'display']) {
-      const mRes = await request(env.app).get(`/media/${img.id}/${variant}`);
+      // Versioned revision-pinned URL returns immutable caching
+      const mRes = await request(env.app).get(
+        `/media/${img.id}/${variant}?v=${encodeURIComponent(img.revision)}`
+      );
       assert.equal(mRes.status, 200);
       assert.equal(mRes.headers['content-type'], 'image/webp');
       assert.ok(mRes.headers['cache-control'].includes('immutable'));
@@ -62,9 +67,14 @@ test('T07 & T08: feed pagination returns distinct IDs across pages, filters cate
       assert.equal(mRes.body.subarray(8, 12).toString('ascii'), 'WEBP');
       variantSizes[variant] = mRes.body.length;
 
+      // Unversioned alias must revalidate (never 1-year immutable)
+      const aliasRes = await request(env.app).get(`/media/${img.id}/${variant}`);
+      assert.equal(aliasRes.status, 200);
+      assert.equal(aliasRes.headers['cache-control'], 'public, no-cache, must-revalidate');
+
       // Conditional ETag request returns 304 Not Modified
       const cachedRes = await request(env.app)
-        .get(`/media/${img.id}/${variant}`)
+        .get(`/media/${img.id}/${variant}?v=${encodeURIComponent(img.revision)}`)
         .set('If-None-Match', mRes.headers.etag);
       assert.equal(cachedRes.status, 304);
     }
