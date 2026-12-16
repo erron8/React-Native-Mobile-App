@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -9,25 +9,65 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { FlashList } from '@shopify/flash-list';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { createPrefetchScheduler } from '../../utils/prefetchScheduler';
 import PinCard from '../../components/PinCard';
 import StatePanel from '../../components/StatePanel';
 import { COLORS, FONTS, RADII, SPACING } from '../../constants/theme';
 
 const folioLogo = require('../../../assets/folio-logo.webp');
 
+const isConstrainedConnection = () => {
+  const conn =
+    typeof navigator !== 'undefined' ? navigator?.connection : null;
+  if (!conn) return false;
+  return Boolean(
+    conn.saveData ||
+      conn.effectiveType === '2g' ||
+      conn.effectiveType === 'slow-2g'
+  );
+};
+
 const Home = () => {
   const router = useRouter();
   const { user, accountScope, restoreError, restoreSession } = useAuth();
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
-  const prefetchedUrlsRef = useRef(new Set());
+  const isFocusedRef = useRef(true);
+  const schedulerRef = useRef(null);
+  if (!schedulerRef.current) {
+    schedulerRef.current = createPrefetchScheduler({
+      prefetchFn: (url) => Image.prefetch([url], 'memory-disk'),
+      maxConcurrent: 2,
+      maxCached: 150,
+      maxQueue: 4,
+      isConstrained: () => !isFocusedRef.current || isConstrainedConnection(),
+    });
+  }
   const pinsRef = useRef([]);
   const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 20 });
+
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      return () => {
+        isFocusedRef.current = false;
+        schedulerRef.current?.reset();
+      };
+    }, [])
+  );
+
+  useEffect(() => {
+    schedulerRef.current?.reset({ clearCompleted: true });
+  }, [accountScope]);
+
+  useEffect(() => {
+    schedulerRef.current?.reset();
+  }, [selectedCategoryId]);
 
   const categoriesQuery = useQuery({
     queryKey: ['categories'],
@@ -74,9 +114,11 @@ const Home = () => {
     return list;
   }, [feedQuery.data]);
 
-  // Controlled lookahead prefetching: only next 6 upcoming feed thumbnails
+  // Bounded lookahead prefetching: at most 2 concurrent upcoming feed thumbnails
   const handleViewableItemsChanged = useCallback(({ viewableItems }) => {
-    if (!viewableItems || viewableItems.length === 0) return;
+    if (!isFocusedRef.current || !viewableItems || viewableItems.length === 0) {
+      return;
+    }
     let maxIdx = -1;
     for (const entry of viewableItems) {
       if (typeof entry.index === 'number' && entry.index > maxIdx) {
@@ -84,17 +126,12 @@ const Home = () => {
       }
     }
     if (maxIdx < 0) return;
-    const upcoming = pinsRef.current.slice(maxIdx + 1, maxIdx + 7);
-    const urlsToPrefetch = [];
-    for (const item of upcoming) {
-      const thumb = item?.images?.[0]?.thumbnailUrl;
-      if (thumb && !prefetchedUrlsRef.current.has(thumb)) {
-        prefetchedUrlsRef.current.add(thumb);
-        urlsToPrefetch.push(thumb);
-      }
-    }
+    const upcoming = pinsRef.current.slice(maxIdx + 1, maxIdx + 5);
+    const urlsToPrefetch = upcoming
+      .map((item) => item?.images?.[0]?.thumbnailUrl)
+      .filter(Boolean);
     if (urlsToPrefetch.length > 0) {
-      Image.prefetch(urlsToPrefetch, 'memory-disk').catch(() => {});
+      schedulerRef.current?.enqueue(urlsToPrefetch);
     }
   }, []);
 

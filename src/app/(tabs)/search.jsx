@@ -9,13 +9,14 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { FlashList } from '@shopify/flash-list';
 import { Lucide } from '@react-native-vector-icons/lucide';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { createPrefetchScheduler } from '../../utils/prefetchScheduler';
 import PinCard from '../../components/PinCard';
 import StatePanel from '../../components/StatePanel';
 import { COLORS, FONTS, RADII, SPACING } from '../../constants/theme';
@@ -63,6 +64,17 @@ const TopicCard = ({ title, image, onPress }) => {
   );
 };
 
+const isConstrainedConnection = () => {
+  const conn =
+    typeof navigator !== 'undefined' ? navigator?.connection : null;
+  if (!conn) return false;
+  return Boolean(
+    conn.saveData ||
+      conn.effectiveType === '2g' ||
+      conn.effectiveType === 'slow-2g'
+  );
+};
+
 const Search = () => {
   const router = useRouter();
   const params = useLocalSearchParams();
@@ -71,9 +83,37 @@ const Search = () => {
   const [queryText, setQueryText] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState(null);
-  const prefetchedUrlsRef = useRef(new Set());
+  const isFocusedRef = useRef(true);
+  const schedulerRef = useRef(null);
+  if (!schedulerRef.current) {
+    schedulerRef.current = createPrefetchScheduler({
+      prefetchFn: (url) => Image.prefetch([url], 'memory-disk'),
+      maxConcurrent: 2,
+      maxCached: 150,
+      maxQueue: 4,
+      isConstrained: () => !isFocusedRef.current || isConstrainedConnection(),
+    });
+  }
   const resultsRef = useRef([]);
   const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 20 });
+
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      return () => {
+        isFocusedRef.current = false;
+        schedulerRef.current?.reset();
+      };
+    }, [])
+  );
+
+  useEffect(() => {
+    schedulerRef.current?.reset({ clearCompleted: true });
+  }, [accountScope]);
+
+  useEffect(() => {
+    schedulerRef.current?.reset();
+  }, [debouncedQuery, selectedCategory?.id]);
 
   useEffect(() => {
     if (params.q && typeof params.q === 'string') {
@@ -136,7 +176,9 @@ const Search = () => {
   }, [searchQuery.data]);
 
   const handleViewableItemsChanged = useCallback(({ viewableItems }) => {
-    if (!viewableItems || viewableItems.length === 0) return;
+    if (!isFocusedRef.current || !viewableItems || viewableItems.length === 0) {
+      return;
+    }
     let maxIdx = -1;
     for (const entry of viewableItems) {
       if (typeof entry.index === 'number' && entry.index > maxIdx) {
@@ -144,17 +186,12 @@ const Search = () => {
       }
     }
     if (maxIdx < 0) return;
-    const upcoming = resultsRef.current.slice(maxIdx + 1, maxIdx + 7);
-    const urls = [];
-    for (const item of upcoming) {
-      const thumb = item?.images?.[0]?.thumbnailUrl;
-      if (thumb && !prefetchedUrlsRef.current.has(thumb)) {
-        prefetchedUrlsRef.current.add(thumb);
-        urls.push(thumb);
-      }
-    }
+    const upcoming = resultsRef.current.slice(maxIdx + 1, maxIdx + 5);
+    const urls = upcoming
+      .map((item) => item?.images?.[0]?.thumbnailUrl)
+      .filter(Boolean);
     if (urls.length > 0) {
-      Image.prefetch(urls, 'memory-disk').catch(() => {});
+      schedulerRef.current?.enqueue(urls);
     }
   }, []);
 
@@ -317,12 +354,27 @@ const Search = () => {
             <View style={styles.footer}>
               <ActivityIndicator size="small" color={COLORS.ink} />
             </View>
+          ) : searchQuery.isFetchNextPageError ? (
+            <View style={styles.footer}>
+              <Text style={styles.footerText}>Could not load more results.</Text>
+              <Pressable
+                accessibilityRole="button"
+                style={styles.retryPill}
+                onPress={() => searchQuery.fetchNextPage()}
+              >
+                <Text style={styles.retryPillText}>Retry</Text>
+              </Pressable>
+            </View>
           ) : (
             <View style={styles.footerSpacer} />
           )
         }
         onEndReached={() => {
-          if (searchQuery.hasNextPage && !searchQuery.isFetchingNextPage) {
+          if (
+            searchQuery.hasNextPage &&
+            !searchQuery.isFetchingNextPage &&
+            !searchQuery.isFetchNextPageError
+          ) {
             searchQuery.fetchNextPage();
           }
         }}
@@ -473,9 +525,28 @@ const styles = StyleSheet.create({
   footer: {
     paddingVertical: SPACING.lg,
     alignItems: 'center',
+    gap: SPACING.sm,
   },
   footerSpacer: {
     height: SPACING.lg,
+  },
+  footerText: {
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    color: COLORS.muted,
+  },
+  retryPill: {
+    minHeight: 40,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    color: COLORS.surface,
   },
 });
 
